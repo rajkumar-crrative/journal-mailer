@@ -1,38 +1,48 @@
-name: Journal Hostinger Mailer
-
+name: Mailer
 on:
+  schedule:            # IST 09:00, 12:00, 15:00, 18:00 (UTC में)
+    - cron: "30 3 * * *"
+    - cron: "30 6 * * *"
+    - cron: "30 9 * * *"
+    - cron: "30 12 * * *"
   workflow_dispatch:
-  schedule:
-    - cron: "0 6 * * *"
-
+    inputs:
+      mode:
+        description: "draft या send"
+        default: "draft"
+      slot:
+        description: "09:00 / 12:00 / 15:00 / 18:00 (खाली = अपने-आप)"
+        default: ""
+      dry_run:
+        description: "1 = सिर्फ़ टेस्ट"
+        default: "1"
+concurrency: mailer
 jobs:
-  send-emails:
+  run:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: pip install gspread google-auth
-
-      - name: Verify secrets available
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt
+      - name: Run
         env:
-          SHEET_ID: ${{ secrets.SHEET_ID }}
           GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
           PASS_IJRPA_EDITOR: ${{ secrets.PASS_IJRPA_EDITOR }}
-          PASS_IJRPA_PUBLISHER: ${{ secrets.PASS_IJRPA_PUBLISHER }}
           PASS_IJRPA_EDITORIAL: ${{ secrets.PASS_IJRPA_EDITORIAL }}
-          PASS_IJARP_EDITOR: ${{ secrets.PASS_IJARP_EDITOR }}
+          PASS_IJRPA_PUBLISHER: ${{ secrets.PASS_IJRPA_PUBLISHER }}
           PASS_IJARP_ADMIN: ${{ secrets.PASS_IJARP_ADMIN }}
+          PASS_IJARP_EDITOR: ${{ secrets.PASS_IJARP_EDITOR }}
           PASS_IJARP_EDITORIAL: ${{ secrets.PASS_IJARP_EDITORIAL }}
           PASS_PCR_EDITOR: ${{ secrets.PASS_PCR_EDITOR }}
           PASS_PCR_EDITORIAL: ${{ secrets.PASS_PCR_EDITORIAL }}
+          MODE_IN: ${{ github.event.inputs.mode || 'draft' }}
+          SLOT_IN: ${{ github.event.inputs.slot }}
+          DRY_IN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run || '0' }}
         run: |
-          echo "SHEET_ID loaded: ${#SHEET_ID}"
-          echo "GOOGLE_CREDENTIALS_JSON loaded: ${#GOOGLE_CREDENTIALS_JSON}"
-          echo "All 8 Hostinger password secrets wired successfully."
+          ARGS="--mode $MODE_IN"
+          [ -n "$SLOT_IN" ] && ARGS="$ARGS --slot $SLOT_IN"
+          [ "$DRY_IN" = "1" ] && ARGS="$ARGS --dry-run"
+          python main.py $ARGS
