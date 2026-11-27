@@ -29,3 +29,17 @@ def create_draft(account, recipients: list[str], subject: str, html: str) -> Non
                              imaplib.Time2Internaldate(time.time()), msg.as_bytes())
         if typ != "OK":
             raise RuntimeError(f"IMAP append विफल: {typ}")
+
+
+def save_to_sent(account, msg: EmailMessage) -> bool:
+    """भेजे गए ईमेल की कॉपी IMAP Sent फ़ोल्डर में (विफल हो तो सिर्फ़ False, भेजना नहीं रुकता)।"""
+    if config.DRY_RUN:
+        return True
+    try:
+        with imaplib.IMAP4_SSL(config.IMAP_HOST, config.IMAP_PORT) as imap:
+            imap.login(account.email, account.password)
+            typ, _ = imap.append(config.SENT_FOLDER, r"(\Seen)",
+                                 imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+            return typ == "OK"
+    except Exception:
+        return False
