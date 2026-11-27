@@ -3,8 +3,24 @@
 """
 import argparse
 import os
+import time
+from datetime import datetime
 
 import config
+
+# ---- टेस्ट फ़ीचर: Test_Check टैब ----
+TAB_TEST = "Test_Check"
+TEST_GAP = int(os.getenv("TEST_GAP_SECONDS", 60))
+TEST_ACCOUNTS = [  # (journal, ईमेल) — पासवर्ड PASS_<JOURNAL>_<नाम> secret से
+    ("IJRPA", "editor@ijrpa.com"),
+    ("IJRPA", "Publisher@ijrpa.com"),
+    ("IJRPA", "editorial@ijrpa.com"),
+    ("IJARP", "editor@ijarp.com"),
+    ("IJARP", "admin@ijarp.com"),
+    ("IJARP", "editorial@ijarp.com"),
+    ("PCR", "editor@pcrjournal.com"),
+    ("PCR", "editorial@pcrjournal.com"),
+]
 
 
 def parse():
@@ -13,7 +29,68 @@ def parse():
     p.add_argument("--slot", choices=config.SLOTS)
     p.add_argument("--journal", choices=config.JOURNALS)
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--test-check", action="store_true", help="सिर्फ़ Test_Check टैब वाले ईमेल भेजो")
     return p.parse_args()
+
+
+def run_test_check(book) -> None:
+    """Test_Check: To_Email की हर पंक्ति (Test_Option = check या खाली; 'no' और Status=Sent छोड़कर)
+    पर 8 अकाउंट से, हर अकाउंट अपने जर्नल का matter+subject भेजता है; ईमेलों के बीच 60 सेकंड।"""
+    from core import accounts, draft_imap, matter, safety, send_smtp, subjects
+    try:
+        ws = book.worksheet(TAB_TEST)
+    except Exception:
+        print(f"'{TAB_TEST}' टैब नहीं मिला — टेस्ट छोड़ा।")
+        return
+    month = config.month_label()
+    rows = ws.get_all_records(default_blank="")
+    todo = []
+    for i, r in enumerate(rows, start=2):
+        to = str(r.get("To_Email", "")).strip()
+        opt = str(r.get("Test_Option", "")).strip().lower()
+        if not to or opt == "no" or str(r.get("Status", "")).strip().lower() == "sent":
+            continue
+        if "@" not in to:
+            print(f"पंक्ति {i}: अमान्य ईमेल '{to}' — छोड़ा")
+            continue
+        todo.append((i, to))
+    print(f"Test_Check: {len(todo)} ईमेल ID पर भेजना है।")
+
+    # हर जर्नल का matter एक बार लोड + जाँच
+    html_of, bad_of = {}, {}
+    for j in config.JOURNALS:
+        try:
+            html, _ = matter.load(book, j, month)
+            if (bad := safety.matter_problems(html, j)):
+                raise RuntimeError(f"matter अस्वीकृत: {bad}")
+            html_of[j] = html
+        except Exception as e:
+            bad_of[j] = str(e)
+            print(f"{j}: {e} — इस जर्नल के ईमेल छोड़े जाएँगे")
+
+    first = True
+    for rownum, to in todo:
+        ok = 0
+        for journal, email in TEST_ACCOUNTS:
+            if journal in bad_of:
+                continue
+            if not first:
+                time.sleep(TEST_GAP)
+            first = False
+            try:
+                subject = subjects.next_subject(book, journal, month)
+                acc = accounts.Account(journal, email, config.account_password(journal, email))
+                with send_smtp.Sender(acc) as s:
+                    msg = s.send_one(to, subject, html_of[journal])
+                saved = draft_imap.save_to_sent(acc, msg)
+                ok += 1
+                print(f"  OK  {journal} | {email} → {to} | Sent-कॉपी: {'हाँ' if saved else 'नहीं'}")
+            except Exception as e:
+                print(f"  FAIL {journal} | {email} → {to}: {e}")
+        status = "Sent" if ok == len(TEST_ACCOUNTS) else "Partial"
+        stamp = datetime.now(config.TZ).strftime("%Y-%m-%d %H:%M:%S")
+        ws.batch_update([{"range": f"D{rownum}:E{rownum}", "values": [[status, stamp]]}])
+        print(f"पंक्ति {rownum} ({to}): {ok}/{len(TEST_ACCOUNTS)} सफल → {status} @ {stamp} IST")
 
 
 def run_journal(book, journal, mode, slot, month, report, sheets, accounts, matter,
@@ -53,7 +130,7 @@ def run_journal(book, journal, mode, slot, month, report, sheets, accounts, matt
                         try:
                             s.send_one(r["Email"], subject, html)
                             done.append(r["_row"])
-                        except Exception as e:
+                        except Exception as e:  # एक विफल, बाकी जारी
                             failed.append(r["_row"])
                             report.notes.append(f"{r['Email']}: {e}")
                         safety.pause("send")
@@ -74,6 +151,9 @@ def main():
         config.DRY_RUN = True
     from core import accounts, draft_imap, matter, report as rep, safety, send_smtp, sheets, subjects
 
+    if a.test_check:
+        run_test_check(sheets.open_book())
+        return
     slot = a.slot or config.current_slot()
     month = config.month_label()
     report = rep.Report(a.mode, slot, month)
@@ -85,7 +165,6 @@ def main():
         except Exception as e:
             report.fail(j, 0, str(e))
         if not config.DRY_RUN:
-            import time
             time.sleep(config.DELAY_ACCOUNT_SWITCH)
     report.emit()
 
