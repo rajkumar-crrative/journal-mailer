@@ -75,3 +75,5 @@ def account_password(journal: str, email: str) -> str:
     if not val:
         raise RuntimeError(f"Secret नहीं मिला: {key}")
     return val
+DRAFTS_FOLDER = os.getenv("DRAFTS_FOLDER", "INBOX.Drafts")
+SENT_FOLDER = os.getenv("SENT_FOLDER", "INBOX.Sent")
