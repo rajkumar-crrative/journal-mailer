@@ -10,7 +10,10 @@ on:
         description: "09:00 / 12:00 / 15:00 / 18:00 (खाली = अपने-आप)"
         default: ""
       dry_run:
-        description: "1 = सिर्फ़ टेस्ट (कुछ नहीं भेजेगा)"
+        description: "1 = सिर्फ़ टेस्ट (मुख्य मेलर कुछ नहीं भेजेगा)"
+        default: "1"
+      run_main:
+        description: "1 = मुख्य मेलर भी चलाओ, 0 = सिर्फ़ Test_Check ईमेल"
         default: "1"
   schedule:            # IST 09:00, 12:00, 15:00, 18:00
     - cron: "30 3 * * *"
@@ -23,7 +26,7 @@ concurrency: journal-mailer
 jobs:
   send-emails:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
     env:
       SHEET_ID: ${{ secrets.SHEET_ID }}
       GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
@@ -58,7 +61,12 @@ jobs:
           done
           echo "All 8 Hostinger password secrets wired successfully."
 
+      - name: "Test_Check - 8 अकाउंट से तीनों जर्नल के ईमेल (सिर्फ़ हाथ से रन पर)"
+        if: github.event_name == 'workflow_dispatch'
+        run: python main.py --test-check
+
       - name: Run mailer
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.run_main != '0'
         env:
           MODE_IN: ${{ github.event.inputs.mode || 'draft' }}
           SLOT_IN: ${{ github.event.inputs.slot }}
