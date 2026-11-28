@@ -1,6 +1,7 @@
-"""Google Sheets (gspread) रैपर।"""
+"""Google Sheets (gspread) रैपर: पढ़ना, Pending उठाना, Status बैच-अपडेट, स्लॉट-प्लान।"""
 import json
 import os
+
 import gspread
 from google.oauth2.service_account import Credentials
 
@@ -9,7 +10,7 @@ import config
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 
 
-def get_client() -> gspread.Client:
+def get_client():
     if config.CREDENTIALS_JSON:
         info = json.loads(config.CREDENTIALS_JSON)
         creds = Credentials.from_service_account_info(info, scopes=SCOPES)
@@ -27,27 +28,55 @@ def open_book(client=None):
     return client.open(config.SHEET_NAME)
 
 
+def col_letter(n: int) -> str:
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
 def records(book, tab: str) -> list[dict]:
-    rows = book.worksheet(tab).get_all_records(default_blank="")
-    for i, r in enumerate(rows, start=2):
-        r["_row"] = i
-    return rows
+    """टैब की पंक्तियाँ dict में ('_row' = असली पंक्ति संख्या)। खाली हेडर वाले कॉलम अनदेखे।"""
+    values = book.worksheet(tab).get_all_values()
+    if not values:
+        return []
+    head = [h.strip() for h in values[0]]
+    out = []
+    for i, row in enumerate(values[1:], start=2):
+        if not any(str(c).strip() for c in row):
+            continue
+        d = {h: (row[j] if j < len(row) else "") for j, h in enumerate(head) if h}
+        d["_row"] = i
+        out.append(d)
+    return out
 
 
 def journal_of_batch(batch_id: str):
+    """BATCH_IJARP_0900_01 → IJARP"""
     parts = str(batch_id).split("_")
     return parts[1].upper() if len(parts) > 1 and parts[1].upper() in config.JOURNALS else None
 
 
-def pending_emails(book, journal: str, limit: int) -> list[dict]:
+def pending_emails(book, journal: str, limit: int, exclude: set | None = None) -> list[dict]:
+    """उस जर्नल के Pending + Email_Check=Genuine ईमेल (अधिकतम limit)।
+    exclude: इस रन में पहले ही उठाए ईमेल (एक ईमेल दो जर्नल में नहीं जाएगा)।"""
+    exclude = exclude if exclude is not None else set()
     tab = config.EMAIL_TAB_FOR[journal]
     out = []
     for r in records(book, tab):
-        if str(r.get("Status", "")).strip() != config.ST_PENDING or not r.get("Email"):
+        email = str(r.get("Email", "")).strip()
+        # खाली Status भी Pending माना जाता है (शीट में नई पंक्तियों का Status खाली होता है)
+        if not email or str(r.get("Status", "")).strip().lower() not in ("", "pending"):
+            continue
+        if str(r.get(config.COL_EMAIL_CHECK, "")).strip().lower() != "genuine":
+            continue
+        if email.lower() in exclude:
             continue
         if tab == config.TAB_ARP_RPA and journal_of_batch(r.get("Batch_ID", "")) not in (None, journal):
             continue
         out.append(r)
+        exclude.add(email.lower())
         if len(out) >= limit:
             break
     return out
@@ -55,6 +84,7 @@ def pending_emails(book, journal: str, limit: int) -> list[dict]:
 
 def update_status(book, journal: str, rows: list[int], status: str,
                   batch_id: str = "", sent_time: str = "") -> None:
+    """Status/Batch_ID/Sent_Time (B:D) एक ही API कॉल में।"""
     if not rows:
         return
     ws = book.worksheet(config.EMAIL_TAB_FOR[journal])
@@ -64,3 +94,29 @@ def update_status(book, journal: str, rows: list[int], status: str,
 
 def active_rows(book, tab: str) -> list[dict]:
     return [r for r in records(book, tab) if str(r.get("Active", "")).strip().lower() == "yes"]
+
+
+def _norm_slot(v) -> str:
+    s = str(v).strip()
+    if ":" in s:
+        h, m = s.split(":")[:2]
+        return f"{int(h):02d}:{int(m):02d}"
+    return s
+
+
+def slot_plan(book, slot: str) -> dict:
+    """Time_Slots_Schedule से: {'active': bool, 'drafts': {जर्नल: संख्या}}। पढ़ न सके तो डिफ़ॉल्ट।"""
+    plan = {"active": True, "drafts": {j: config.DRAFTS_PER_SLOT for j in config.JOURNALS}}
+    try:
+        for r in records(book, config.TAB_SLOTS):
+            if _norm_slot(r.get("Slot_Time", "")) != slot:
+                continue
+            plan["active"] = str(r.get("Active", "Yes")).strip().lower() == "yes"
+            for j in config.JOURNALS:
+                v = str(r.get(f"{j}_Drafts", "")).strip()
+                if v:
+                    plan["drafts"][j] = int(float(v))
+            break
+    except Exception:
+        pass
+    return plan
