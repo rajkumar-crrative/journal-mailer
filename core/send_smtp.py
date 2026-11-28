@@ -4,6 +4,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 import config
+from core import textutil
 
 
 def build_message(sender: str, to: str, subject: str, html: str) -> EmailMessage:
@@ -11,7 +12,7 @@ def build_message(sender: str, to: str, subject: str, html: str) -> EmailMessage
     msg["From"], msg["To"], msg["Subject"] = sender, to, subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
-    msg.set_content("Please view this message in an HTML-enabled email client.")
+    msg.set_content(textutil.html_to_text(html))
     msg.add_alternative(html, subtype="html")
     return msg
 
