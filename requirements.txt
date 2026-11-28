@@ -1,3 +1,4 @@
 gspread>=6.0
 google-auth>=2.29
 python-dotenv>=1.0
+dnspython>=2.4
