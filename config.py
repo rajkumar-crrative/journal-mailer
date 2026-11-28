@@ -21,40 +21,50 @@ TAB_MATTER = "Matter_Setup"
 TAB_SUBJECTS = "Safe_Subject_Bank"
 TAB_RULES = "Hostinger_Safety_Rules"
 TAB_SLOTS = "Time_Slots_Schedule"
+TAB_TEST = "Test_Check"
+COL_EMAIL_CHECK = "Email_Check"
 
 JOURNALS = ("IJRPA", "IJARP", "PCR")
 EMAIL_TAB_FOR = {"IJRPA": TAB_ARP_RPA, "IJARP": TAB_ARP_RPA, "PCR": TAB_PCR}
 ACCOUNT_COUNT = {"IJRPA": 3, "IJARP": 3, "PCR": 2}
-PHARMA_ONLY_JOURNAL = "PCR"
+PHARMA_ONLY_JOURNAL = "PCR"          # pharmacy/medical सिर्फ़ PCR के लिए
 
 ST_PENDING, ST_DRAFT, ST_SENT = "Pending", "Draft_Created", "Sent"
 ST_FAILED, ST_SKIPPED = "Failed", "Skipped"
 
 SLOTS = ("09:00", "12:00", "15:00", "18:00")
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Kolkata"))
-EMAILS_PER_DRAFT = int(os.getenv("EMAILS_PER_DRAFT", 50))
-DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))
+EMAILS_PER_DRAFT = 50                 # लॉक: हमेशा 50 (BCC)
+DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))   # Time_Slots_Schedule से बदल सकता है
+ALLOW_PARTIAL_DRAFT = os.getenv("ALLOW_PARTIAL_DRAFT", "0") == "1"
 DAILY_PER_ACCOUNT_MAX = int(os.getenv("DAILY_PER_ACCOUNT_MAX", 500))
 
-DELAY_SEND = (int(os.getenv("DELAY_SEND_MIN", 20)), int(os.getenv("DELAY_SEND_MAX", 45)))
-DELAY_DRAFT = (int(os.getenv("DELAY_DRAFT_MIN", 5)), int(os.getenv("DELAY_DRAFT_MAX", 15)))
+# देरी (सेकंड): हर ड्राफ़्ट/मेल के बीच 60 सेकंड
+DELAY_SEND = (int(os.getenv("DELAY_SEND_MIN", 60)), int(os.getenv("DELAY_SEND_MAX", 60)))
+DELAY_DRAFT = (int(os.getenv("DELAY_DRAFT_MIN", 60)), int(os.getenv("DELAY_DRAFT_MAX", 60)))
 DELAY_ACCOUNT_SWITCH = int(os.getenv("DELAY_ACCOUNT_SWITCH", 60))
+TEST_GAP = int(os.getenv("TEST_GAP_SECONDS", 60))
+MAX_RUN_MINUTES = int(os.getenv("MAX_RUN_MINUTES", 300))  # workflow timeout से कम रखो
 
 IMAP_HOST, IMAP_PORT = "imap.hostinger.com", 993
 SMTP_HOST, SMTP_PORT = "smtp.hostinger.com", 465
-DRAFTS_FOLDER = os.getenv("DRAFTS_FOLDER", "INBOX.Drafts")
+DRAFTS_FOLDER = os.getenv("DRAFTS_FOLDER", "INBOX.Drafts")   # fallback; असली नाम IMAP से अपने-आप खोजा जाता है
+SENT_FOLDER = os.getenv("SENT_FOLDER", "INBOX.Sent")
 
 MODE = os.getenv("MODE", "draft").lower()
 DRY_RUN = os.getenv("DRY_RUN", "0") == "1"
 
 
 def month_label(now: datetime | None = None) -> str:
-    """{MONTH} → 'November 2026'। MONTH_OVERRIDE env से बदला जा सकता है।"""
     override = os.getenv("MONTH_OVERRIDE")
     if override:
         return override
     now = now or datetime.now(TZ)
     return now.strftime("%B %Y")
+
+
+def now_ist() -> str:
+    return datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def current_slot(now: datetime | None = None) -> str:
@@ -75,5 +85,3 @@ def account_password(journal: str, email: str) -> str:
     if not val:
         raise RuntimeError(f"Secret नहीं मिला: {key}")
     return val
-DRAFTS_FOLDER = os.getenv("DRAFTS_FOLDER", "INBOX.Drafts")
-SENT_FOLDER = os.getenv("SENT_FOLDER", "INBOX.Sent")
