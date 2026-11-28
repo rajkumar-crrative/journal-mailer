@@ -1,4 +1,4 @@
-"""सुरक्षा नियम: सब्जेक्ट जाँच, pharma-रूल, दैनिक सीमा, देरी।"""
+"""सुरक्षा नियम: सब्जेक्ट जाँच, pharma-रूल, 50-के समूह, दैनिक सीमा, देरी।"""
 import random
 import re
 import time
@@ -13,6 +13,7 @@ PHARMA_WORDS = re.compile(
 
 
 def subject_problems(subject: str, journal: str) -> list[str]:
+    """सब्जेक्ट के नियम (free/urgent/no APC/unsubscribe/कच्चे लिंक वर्जित)।"""
     bad = []
     if BANNED_SUBJECT.search(subject):
         bad.append("प्रतिबंधित शब्द")
@@ -30,17 +31,22 @@ def subject_problems(subject: str, journal: str) -> list[str]:
 
 
 def matter_problems(html: str, journal: str) -> list[str]:
+    """matter में सिर्फ़ pharma-रूल जाँचा जाता है। matter आपका है, उसमें 'Unsubscribe' जैसे शब्द रह सकते हैं
+    (वह पाबंदी सिर्फ़ सब्जेक्ट पर है)।"""
     bad = []
-    if journal != config.PHARMA_ONLY_JOURNAL and PHARMA_WORDS.search(re.sub(r"<[^>]+>", " ", html)):
+    text = re.sub(r"<[^>]+>", " ", html)
+    if journal != config.PHARMA_ONLY_JOURNAL and PHARMA_WORDS.search(text):
         bad.append("matter में pharmacy/medical शब्द (सिर्फ़ PCR)")
-    if re.search(r"unsubscribe", html, re.I):
-        bad.append("'unsubscribe' शब्द")
     return bad
 
 
-def chunk(emails: list, size: int | None = None) -> list[list]:
+def chunk(emails: list, size: int | None = None, full_only: bool = True) -> list[list]:
+    """50-50 के समूह। full_only=True में अधूरा आख़िरी समूह छोड़ दिया जाता है (सख़्ती से 50)।"""
     size = size or config.EMAILS_PER_DRAFT
-    return [emails[i:i + size] for i in range(0, len(emails), size)]
+    groups = [emails[i:i + size] for i in range(0, len(emails), size)]
+    if full_only and not config.ALLOW_PARTIAL_DRAFT:
+        groups = [g for g in groups if len(g) == size]
+    return groups
 
 
 def within_daily_cap(sent_today: int, adding: int) -> bool:
@@ -48,6 +54,7 @@ def within_daily_cap(sent_today: int, adding: int) -> bool:
 
 
 def pause(kind: str = "send") -> float:
+    """हर ड्राफ़्ट/मेल के बीच देरी (डिफ़ॉल्ट 60 सेकंड)। DRY_RUN में नहीं सोता।"""
     lo, hi = config.DELAY_SEND if kind == "send" else config.DELAY_DRAFT
     secs = random.uniform(lo, hi)
     if not config.DRY_RUN:
