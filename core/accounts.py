@@ -1,4 +1,4 @@
-"""Hostinger अकाउंट: शीट से Active सूची + env से पासवर्ड + round-robin।"""
+"""Hostinger अकाउंट: शीट से Active सूची + env से पासवर्ड + round-robin (स्लॉट के हिसाब से शुरुआत)।"""
 import itertools
 from dataclasses import dataclass
 
@@ -26,5 +26,6 @@ def load(book, journal: str) -> list[Account]:
     return accs
 
 
-def rotator(accs: list[Account]):
-    return itertools.cycle(accs)
+def rotator(accs: list[Account], start: int = 0):
+    """हर स्लॉट पर अलग अकाउंट से शुरू, ताकि दिनभर भार बराबर बँटे।"""
+    return itertools.islice(itertools.cycle(accs), start % len(accs), None)
