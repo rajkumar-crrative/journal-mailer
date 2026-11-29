@@ -31,6 +31,7 @@ PHARMA_ONLY_JOURNAL = "PCR"          # pharmacy/medical सिर्फ़ PCR �
 
 ST_PENDING, ST_DRAFT, ST_SENT = "Pending", "Draft_Created", "Sent"
 ST_FAILED, ST_SKIPPED = "Failed", "Skipped"
+ST_SENDING, ST_CHECK = "Sending", "Check"   # Sending = भेजने से पहले दावा (दोबारा न जाए); Check = नतीजा अनिश्चित
 
 SLOTS = ("09:00", "12:00", "15:00", "18:00")
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Kolkata"))
@@ -39,19 +40,22 @@ DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))   # Time_Slots_Schedule �
 ALLOW_PARTIAL_DRAFT = os.getenv("ALLOW_PARTIAL_DRAFT", "0") == "1"
 DAILY_PER_ACCOUNT_MAX = int(os.getenv("DAILY_PER_ACCOUNT_MAX", 500))
 
-# देरी (सेकंड): हर ड्राफ़्ट/मेल के बीच 60 सेकंड
+# देरी (सेकंड)
 DELAY_SEND = (int(os.getenv("DELAY_SEND_MIN", 60)), int(os.getenv("DELAY_SEND_MAX", 60)))
 DELAY_DRAFT = (int(os.getenv("DELAY_DRAFT_MIN", 60)), int(os.getenv("DELAY_DRAFT_MAX", 60)))
-DELAY_ACCOUNT_SWITCH = int(os.getenv("DELAY_ACCOUNT_SWITCH", 60))
-TEST_GAP = int(os.getenv("TEST_GAP_SECONDS", 60))
-MAX_RUN_MINUTES = int(os.getenv("MAX_RUN_MINUTES", 300))  # workflow timeout से कम रखो
+DELAY_BATCH = (int(os.getenv("DELAY_BATCH_MIN", 120)), int(os.getenv("DELAY_BATCH_MAX", 240)))  # दो ड्राफ़्ट के बीच 2-4 मिनट
+TEST_GAP = int(os.getenv("TEST_GAP_SECONDS", 60))                # टेस्ट मेल के बीच 1 मिनट
+MAX_RUN_MINUTES = int(os.getenv("MAX_RUN_MINUTES", 45))          # एक स्लॉट रन की अधिकतम अवधि
+SMTP_RETRIES = int(os.getenv("SMTP_RETRIES", 2))
+SAVE_DRAFT_BEFORE_SEND = os.getenv("SAVE_DRAFT_BEFORE_SEND", "1") == "1"
+MATTER_FONT_SCALE = float(os.getenv("MATTER_FONT_SCALE", 1.0))
 
 IMAP_HOST, IMAP_PORT = "imap.hostinger.com", 993
 SMTP_HOST, SMTP_PORT = "smtp.hostinger.com", 465
 DRAFTS_FOLDER = os.getenv("DRAFTS_FOLDER", "INBOX.Drafts")   # fallback; असली नाम IMAP से अपने-आप खोजा जाता है
 SENT_FOLDER = os.getenv("SENT_FOLDER", "INBOX.Sent")
 
-MODE = os.getenv("MODE", "draft").lower()
+MODE = os.getenv("MODE", "send").lower()   # send = ड्राफ़्ट बनाकर भेजो; draft = सिर्फ़ ड्राफ़्ट
 DRY_RUN = os.getenv("DRY_RUN", "0") == "1"
 
 
