@@ -54,8 +54,9 @@ def within_daily_cap(sent_today: int, adding: int) -> bool:
 
 
 def pause(kind: str = "send") -> float:
-    """हर ड्राफ़्ट/मेल के बीच देरी (डिफ़ॉल्ट 60 सेकंड)। DRY_RUN में नहीं सोता।"""
-    lo, hi = config.DELAY_SEND if kind == "send" else config.DELAY_DRAFT
+    """देरी: send/draft = 60 सेकंड, batch = 2-4 मिनट (दो ड्राफ़्ट के बीच)। DRY_RUN में नहीं सोता।"""
+    lo, hi = {"send": config.DELAY_SEND, "draft": config.DELAY_DRAFT,
+              "batch": config.DELAY_BATCH}[kind]
     secs = random.uniform(lo, hi)
     if not config.DRY_RUN:
         time.sleep(secs)
