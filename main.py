@@ -52,20 +52,29 @@ def run_test_check(book) -> None:
         book, config.TAB_TEST, set(), pharma_check=False, email_col="To_Email")))
     month = config.month_label()
 
+    import re as _re
     rows, recipients, seen = [], [], set()
-    for r in sheets.records(book, config.TAB_TEST):
-        to = str(r.get("To_Email", "")).strip()
-        if not to or str(r.get("Test_Option", "")).strip().lower() == "no":
+    allrows = sheets.records(book, config.TAB_TEST)
+    log(f"Test_Check: शीट में {len(allrows)} पंक्तियाँ पढ़ीं")
+    for r in allrows:
+        cell = str(r.get("To_Email", "")).strip()
+        opt = str(r.get("Test_Option", "")).strip().lower()
+        st = str(r.get("Status", "")).strip().lower()
+        chk = str(r.get(config.COL_EMAIL_CHECK, "")).strip().lower()
+        if not cell:
             continue
-        if str(r.get("Status", "")).strip().lower() == "sent":
-            continue
-        if str(r.get(config.COL_EMAIL_CHECK, "")).strip().lower() != "genuine":
-            log(f"पंक्ति {r['_row']}: {to} Genuine नहीं — छोड़ा")
-            continue
+        if opt == "no":
+            log(f"  पंक्ति {r['_row']}: Test_Option=no — छोड़ा"); continue
+        if st == "sent":
+            log(f"  पंक्ति {r['_row']}: पहले से Sent — छोड़ा"); continue
+        if chk != "genuine":
+            log(f"  पंक्ति {r['_row']}: {cell} Email_Check={chk or 'खाली'} — छोड़ा"); continue
         rows.append(r["_row"])
-        if to.lower() not in seen:
-            seen.add(to.lower())
-            recipients.append(to)
+        for to in _re.split(r"[,;\s]+", cell):           # एक सेल में कई ईमेल हों तो भी
+            if to and to.lower() not in seen:
+                seen.add(to.lower())
+                recipients.append(to)
+                log(f"  पंक्ति {r['_row']}: {to} ✓ BCC में जुड़ी")
     recipients = recipients[: config.EMAILS_PER_DRAFT]
     if not recipients:
         log("Test_Check: भेजने के लिए कोई ईमेल नहीं।")
@@ -98,7 +107,11 @@ def run_test_check(book) -> None:
         ok += res.outcome == "done"
     status = "Sent" if ok == len(accs) else "Partial"
     stamp = config.now_ist()
-    ws.batch_update([{"range": f"D{r}:E{r}", "values": [[status, stamp]]} for r in rows])
+    ci, si = sheets.header_index(book, config.TAB_TEST, "Status"), sheets.header_index(book, config.TAB_TEST, "Sent_At")
+    if not config.DRY_RUN:
+        for col, val in ((ci, status), (si, stamp)):
+            L = sheets.col_letter(col + 1)
+            ws.batch_update([{"range": f"{L}{r}", "values": [[val]]} for r in rows])
     log(f"Test_Check: {ok}/{len(accs)} मेल गए → {len(rows)} पंक्तियों में Status={status} @ {stamp} IST")
 
 
