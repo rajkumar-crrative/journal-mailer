@@ -52,6 +52,14 @@ def records(book, tab: str) -> list[dict]:
     return out
 
 
+def header_index(book, tab: str, name: str) -> int:
+    """हेडर पंक्ति में कॉलम का 0-आधारित स्थान।"""
+    head = [h.strip() for h in book.worksheet(tab).row_values(1)]
+    if name not in head:
+        raise RuntimeError(f"{tab}: '{name}' कॉलम नहीं मिला")
+    return head.index(name)
+
+
 def journal_of_batch(batch_id: str):
     """BATCH_IJARP_0900_01 → IJARP"""
     parts = str(batch_id).split("_")
@@ -86,6 +94,8 @@ def update_status(book, journal: str, rows: list[int], status: str,
                   batch_id: str = "", sent_time: str = "") -> None:
     """Status/Batch_ID/Sent_Time (B:D) एक ही API कॉल में।"""
     if not rows:
+        return
+    if config.DRY_RUN:                      # dry-run में शीट में कुछ नहीं लिखा जाता
         return
     ws = book.worksheet(config.EMAIL_TAB_FOR[journal])
     data = [{"range": f"B{r}:D{r}", "values": [[status, batch_id, sent_time]]} for r in rows]
