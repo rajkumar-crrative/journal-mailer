@@ -32,7 +32,7 @@ def to_html(text: str) -> str:
 class _T(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.out, self.skip, self.href = [], 0, None
+        self.out, self.skip, self.href, self.link_text = [], 0, None, ""
 
     def handle_starttag(self, tag, attrs):
         if tag in ("style", "script"):
@@ -40,7 +40,7 @@ class _T(HTMLParser):
         elif tag in ("br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"):
             self.out.append("\n")
         elif tag == "a":
-            self.href = dict(attrs).get("href")
+            self.href, self.link_text = dict(attrs).get("href"), ""
 
     def handle_endtag(self, tag):
         if tag in ("style", "script"):
@@ -48,12 +48,15 @@ class _T(HTMLParser):
         elif tag in ("p", "div", "li", "tr"):
             self.out.append("\n")
         elif tag == "a" and self.href:
-            self.out.append(f" ({self.href})")
+            if self.link_text.strip() != self.href.strip():
+                self.out.append(f" ({self.href})")
             self.href = None
 
     def handle_data(self, data):
         if not self.skip:
             self.out.append(data)
+            if self.href:
+                self.link_text += data
 
 
 def html_to_text(src: str) -> str:
