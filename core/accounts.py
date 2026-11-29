@@ -1,6 +1,6 @@
-"""Hostinger अकाउंट: शीट से Active सूची + env से पासवर्ड + round-robin (स्लॉट के हिसाब से शुरुआत)।"""
+"""Hostinger अकाउंट: शीट से Active सूची + env से पासवर्ड + सुरक्षित round-robin।"""
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import config
 from core import sheets
@@ -11,7 +11,9 @@ class Account:
     journal: str
     email: str
     password: str
-    sent: int = 0
+    sent: int = 0                 # इस रन में भेजे गए ईमेल
+    disabled: bool = False        # एरर/थ्रॉटल पर इस रन के लिए बंद
+    note: str = ""
 
 
 def load(book, journal: str) -> list[Account]:
@@ -26,6 +28,24 @@ def load(book, journal: str) -> list[Account]:
     return accs
 
 
-def rotator(accs: list[Account], start: int = 0):
-    """हर स्लॉट पर अलग अकाउंट से शुरू, ताकि दिनभर भार बराबर बँटे।"""
-    return itertools.islice(itertools.cycle(accs), start % len(accs), None)
+def load_all(book) -> list[Account]:
+    """सभी जर्नल के अकाउंट (IJRPA, IJARP, PCR क्रम में)।"""
+    out = []
+    for j in config.JOURNALS:
+        out.extend(load(book, j))
+    return out
+
+
+class Rotator:
+    """अकाउंट बारी-बारी से; बंद (disabled) अकाउंट छोड़ देता है। start = स्लॉट के हिसाब से शुरुआत।"""
+
+    def __init__(self, accs: list[Account], start: int = 0):
+        self.accs, self.i = accs, start % len(accs)
+
+    def next(self):
+        for _ in range(len(self.accs)):
+            acc = self.accs[self.i % len(self.accs)]
+            self.i += 1
+            if not acc.disabled:
+                return acc
+        return None
