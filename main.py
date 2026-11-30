@@ -142,7 +142,9 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
     """एक जर्नल के सारे ड्राफ़्ट एक-एक करके, 2-4 मिनट के अंतर पर। बाक़ी जर्नल साथ-साथ अपने थ्रेड में।"""
     try:
         book = book_factory()
-        rot = accounts.Rotator(accs, config.SLOTS.index(slot) * len(groups))
+        primary = config.SLOTS.index(slot) % len(accs)      # इस स्लॉट का अकाउंट: 09→पहला, 12→दूसरा, 15→तीसरा, 18→फिर पहला
+        rot = accounts.Rotator(accs, primary)
+        log(f"  {journal}: स्लॉट {slot} का अकाउंट = {accs[primary].email} (सारे ड्राफ़्ट इसी से)")
         subj = itertools.cycle(subj_list)
         for _ in range(config.SLOTS.index(slot)):            # हर स्लॉट पर subject अलग से शुरू
             next(subj)
@@ -156,6 +158,7 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
             batch = f"BATCH_{journal}_{hhmm}_{n:02d}"
             subject = next(subj)
             placed = False
+            rot.i = primary                                  # हर ड्राफ़्ट उसी अकाउंट से; बंद हो तभी अगला
             for _ in range(len(accs)):                       # अकाउंट बंद हो तो अगले से वही ड्राफ़्ट
                 acc = rot.next()
                 if acc is None:
