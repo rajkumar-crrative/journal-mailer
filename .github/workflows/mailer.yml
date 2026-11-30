@@ -7,7 +7,7 @@ on:
         description: "send = ड्राफ़्ट बनाकर भेजो | draft = सिर्फ़ ड्राफ़्ट"
         default: "send"
       slot:
-        description: "09:00 / 12:00 / 15:00 / 18:00 (खाली = अपने-आप)"
+        description: "06:00 / 08:00 / 10:00 / 12:00 (खाली = अपने-आप)"
         default: ""
       dry_run:
         description: "1 = मुख्य रन सिर्फ़ टेस्ट (कुछ नहीं बनेगा/भेजेगा/लिखेगा)"
@@ -18,11 +18,11 @@ on:
       run_main:
         description: "1 = मुख्य स्लॉट रन भी चलाओ"
         default: "1"
-  schedule:            # IST 09:00, 12:00, 15:00, 18:00 (UTC में)
-    - cron: "30 3 * * *"
+  schedule:            # IST 06:00, 08:00, 10:00, 12:00 (UTC में)
+    - cron: "30 0 * * *"
+    - cron: "30 2 * * *"
+    - cron: "30 4 * * *"
     - cron: "30 6 * * *"
-    - cron: "30 9 * * *"
-    - cron: "30 12 * * *"
 
 concurrency: journal-mailer
 
