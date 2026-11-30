@@ -2,8 +2,8 @@
 उपयोग:
   python main.py --verify                          # Email_Check (Genuine/Invalid) भरो
   python main.py --test-check                      # Test_Check: 8 अकाउंट से 8 मेल, 1 मिनट के अंतर पर
-  python main.py --mode send --slot 09:00          # स्लॉट रन: 3 जर्नल एक साथ, ड्राफ़्ट बनाओ + भेजो
-  python main.py --mode draft --slot 09:00         # सिर्फ़ ड्राफ़्ट बनाओ (भेजो नहीं)
+  python main.py --mode send --slot 06:00          # स्लॉट रन: 3 जर्नल एक साथ, ड्राफ़्ट बनाओ + भेजो
+  python main.py --mode draft --slot 06:00         # सिर्फ़ ड्राफ़्ट बनाओ (भेजो नहीं)
   (किसी में भी --dry-run: कुछ नहीं बनता/भेजा जाता, शीट में कुछ नहीं लिखा जाता)
 """
 import argparse
