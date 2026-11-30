@@ -33,7 +33,7 @@ ST_PENDING, ST_DRAFT, ST_SENT = "Pending", "Draft_Created", "Sent"
 ST_FAILED, ST_SKIPPED = "Failed", "Skipped"
 ST_SENDING, ST_CHECK = "Sending", "Check"   # Sending = भेजने से पहले दावा (दोबारा न जाए); Check = नतीजा अनिश्चित
 
-SLOTS = ("09:00", "12:00", "15:00", "18:00")
+SLOTS = ("06:00", "08:00", "10:00", "12:00")
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Kolkata"))
 EMAILS_PER_DRAFT = 50                 # लॉक: हमेशा 50 (BCC)
 DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))   # Time_Slots_Schedule से बदल सकता है
