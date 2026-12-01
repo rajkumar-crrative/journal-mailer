@@ -89,3 +89,13 @@ def account_password(journal: str, email: str) -> str:
     if not val:
         raise RuntimeError(f"Secret नहीं मिला: {key}")
     return val
+
+
+def now_ist_dt() -> datetime:
+    return datetime.now(TZ)
+
+LIST_UNSUB = os.getenv("LIST_UNSUB", "1") == "1"      # List-Unsubscribe हेडर (स्पैम-शिकायत घटाता है)
+MAX_REFUSED_RATIO = float(os.getenv("MAX_REFUSED_RATIO", "0.3"))   # एक ड्राफ़्ट में इससे ज़्यादा ईमेल ठुकराई गईं तो जर्नल रुके
+STRICT_MATTER = os.getenv("STRICT_MATTER", "0") == "1"   # 1 = स्पैमी matter पर जर्नल रोको (डिफ़ॉल्ट 0 = सिर्फ़ चेतावनी)
+BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट से पहले बाउंस-सफ़ाई
+BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
