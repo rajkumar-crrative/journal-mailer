@@ -27,6 +27,7 @@ def parse():
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--verify", action="store_true")
     p.add_argument("--test-check", action="store_true")
+    p.add_argument("--bounce", action="store_true", help="सिर्फ़ बाउंस-सफ़ाई")
     return p.parse_args()
 
 
@@ -146,7 +147,9 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
         rot = accounts.Rotator(accs, primary)
         log(f"  {journal}: स्लॉट {slot} का अकाउंट = {accs[primary].email} (सारे ड्राफ़्ट इसी से)")
         subj = itertools.cycle(subj_list)
-        for _ in range(config.SLOTS.index(slot)):            # हर स्लॉट पर subject अलग से शुरू
+        # रोज़ नया subject: दिन के हिसाब से शुरुआत (दिन×20 + स्लॉट×5), इसलिए आज के 20 subject कल दोहराते नहीं
+        offset = (config.now_ist_dt().toordinal() * 20 + config.SLOTS.index(slot) * len(groups)) % len(subj_list)
+        for _ in range(offset):
             next(subj)
         hhmm = slot.replace(":", "")
         for n, grp in enumerate(groups, start=1):
@@ -176,6 +179,8 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
                     report.ok(journal, ok_n, draft=True)
                     if bad_n:
                         report.fail(journal, bad_n, f"{batch}: {bad_n} ईमेल सर्वर ने ठुकराईं")
+                    if bad_n / max(len(emails), 1) > config.MAX_REFUSED_RATIO:     # सिर्फ़ चेतावनी: काम नहीं रुकता
+                        report.note(f"{journal}: {batch} में {bad_n}/{len(emails)} ईमेल ठुकराईं (Failed मार्क — आगे नहीं भेजी जाएँगी)")
                     placed = True
                     break
                 report.fail(journal, bad_n, f"{batch} [{acc.email}] {res.outcome}: {res.note}")
@@ -199,6 +204,9 @@ def run_slot(book, a) -> None:
     slot = a.slot or config.current_slot()
     month = config.month_label()
     report = rep.Report(a.mode, slot, month)
+    if config.BOUNCE_CLEAN:                                  # खराब ईमेल पहले हटाओ, फिर नई चुनो
+        from core import bounce
+        bounce.run(book, log)
     plan = sheets.slot_plan(book, slot)
     if not plan["active"]:
         log(f"स्लॉट {slot} Time_Slots_Schedule में Active नहीं — कुछ नहीं किया।")
@@ -220,6 +228,8 @@ def run_slot(book, a) -> None:
             html, _ = matter.load(book, j, month)
             if (bad := safety.matter_problems(html, j)):
                 raise RuntimeError(f"matter अस्वीकृत: {bad}")
+            for w in safety.matter_warnings(html):
+                report.note(f"{j} matter चेतावनी: {w}")
             jobs.append((j, groups, html, subjects.load(book, j, month), accounts.load(book, j)))
         except Exception as e:
             report.fail(j, 0, str(e))
@@ -249,6 +259,9 @@ def main():
         run_verify(book)
     elif a.test_check:
         run_test_check(book)
+    elif a.bounce:
+        from core import bounce
+        bounce.run(book, log)
     else:
         run_slot(book, a)
 
