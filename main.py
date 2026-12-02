@@ -86,7 +86,7 @@ def run_test_check(book) -> None:
     html_of, skip = {}, {}
     for j in config.JOURNALS:
         try:
-            html, _ = matter.load(book, j, month)
+            html = matter.load(book, j, month)[0]
             if (bad := safety.matter_problems(html, j)):
                 raise RuntimeError(f"matter अस्वीकृत: {bad}")
             html_of[j] = html
@@ -228,13 +228,15 @@ def run_slot(book, a) -> None:
             report.note(f"{j}: पूरे 50 Genuine Pending ईमेल नहीं मिले")
             continue
         try:
-            html, _ = matter.load(book, j, month)
+            html = matter.load(book, j, month)[0]
             if (bad := safety.matter_problems(html, j)):
                 raise RuntimeError(f"matter अस्वीकृत: {bad}")
             for w in safety.matter_warnings(html):
                 report.note(f"{j} matter चेतावनी: {w}")
             jobs.append((j, groups, html, subjects.load(book, j, month), accounts.load(book, j)))
         except Exception as e:
+            import traceback
+            log(f"[गलती] {j} की तैयारी: {traceback.format_exc()[-600:]}")      # पूरी जगह लॉग में दिखे
             report.fail(j, 0, str(e))
     if not jobs:
         report.emit()
