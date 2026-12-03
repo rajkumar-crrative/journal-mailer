@@ -22,13 +22,20 @@ def log(msg: str) -> None:
 def parse():
     p = argparse.ArgumentParser()
     p.add_argument("--mode", choices=["send", "draft"], default=config.MODE)
-    p.add_argument("--slot", choices=config.SLOTS)
+    p.add_argument("--slot")
     p.add_argument("--journal", choices=config.JOURNALS)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--verify", action="store_true")
     p.add_argument("--test-check", action="store_true")
     p.add_argument("--bounce", action="store_true", help="सिर्फ़ बाउंस-सफ़ाई")
     return p.parse_args()
+
+
+def body_peek(html: str) -> str:
+    """लॉग के लिए बॉडी की झलक: कुल अक्षर + शुरुआत (ताकि दिखे कि matter गया, subject नहीं)।"""
+    import re
+    t = " ".join(re.sub(r"<[^>]+>", " ", html or "").split())
+    return f"{len(t)} अक्षर | {t[:70]}…"
 
 
 # --------------------------------------------------------------------------- verify
@@ -64,9 +71,11 @@ def run_test_check(book) -> None:
         chk = str(r.get(config.COL_EMAIL_CHECK, "")).strip().lower()
         if not cell:
             continue
+        if st == "sent" and config.TEST_IGNORE_SENT:
+            log(f"  पंक्ति {r['_row']}: पहले Sent था, पर हाथ का टेस्ट है — फिर भेजेंगे")
         if opt == "no":
             log(f"  पंक्ति {r['_row']}: Test_Option=no — छोड़ा"); continue
-        if st == "sent":
+        if st == "sent" and not config.TEST_IGNORE_SENT:
             log(f"  पंक्ति {r['_row']}: पहले से Sent — छोड़ा"); continue
         if chk != "genuine":
             log(f"  पंक्ति {r['_row']}: {cell} Email_Check={chk or 'खाली'} — छोड़ा"); continue
@@ -75,12 +84,12 @@ def run_test_check(book) -> None:
             if to and to.lower() not in seen:
                 seen.add(to.lower())
                 recipients.append(to)
-                log(f"  पंक्ति {r['_row']}: {to} ✓ BCC में जुड़ी")
+                log(f"  पंक्ति {r['_row']}: {to} ✓ To में जुड़ी")
     recipients = recipients[: config.EMAILS_PER_DRAFT]
     if not recipients:
         log("Test_Check: भेजने के लिए कोई ईमेल नहीं।")
         return
-    log(f"Test_Check: {len(recipients)} ईमेल एक साथ BCC में, हर अकाउंट से 1 मेल।")
+    log(f"Test_Check: {len(recipients)} ईमेल एक ही मेल के To में, हर अकाउंट से 1 मेल।")
 
     accs = accounts.load_all(book)
     html_of, skip = {}, {}
@@ -102,9 +111,9 @@ def run_test_check(book) -> None:
             time.sleep(config.TEST_GAP)                      # हर मेल के बीच 1 मिनट
         tried += 1
         subject = subjects.next_subject(book, acc.journal, month)
-        res = delivery.deliver(acc, recipients, subject, html_of[acc.journal], "send")
+        res = delivery.deliver(acc, recipients, subject, html_of[acc.journal], "send", recipients_in_to=True)   # टेस्ट: आपकी ईमेल To में
         flag = "OK  " if res.outcome == "done" else "FAIL"
-        log(f"  {flag} {acc.journal} | {acc.email} | {len(recipients)} BCC | {subject} | {res.outcome} {res.note}")
+        log(f"  {flag} {acc.journal} | {acc.email} | {len(recipients)} ईमेल To में | {subject} | {res.outcome} {res.note}\n      बॉडी: {body_peek(html_of[acc.journal])}")
         ok += res.outcome == "done"
     status = "Sent" if ok == len(accs) else "Partial"
     stamp = config.now_ist()
@@ -139,16 +148,18 @@ def _apply(book, sheets, journal, rows, emails, res, mode, batch):
 
 
 def journal_worker(journal, groups, mode, slot, month, report, deadline, html, subj_list, accs,
-                   book_factory, sheets, safety, delivery, accounts) -> None:
+                   book_factory, sheets, safety, delivery, accounts, slot_idx=None) -> None:
     """एक जर्नल के सारे ड्राफ़्ट एक-एक करके, 2-4 मिनट के अंतर पर। बाक़ी जर्नल साथ-साथ अपने थ्रेड में।"""
     try:
         book = book_factory()
-        primary = config.SLOTS.index(slot) % len(accs)      # इस स्लॉट का अकाउंट: 09→पहला, 12→दूसरा, 15→तीसरा, 18→फिर पहला
+        if slot_idx is None:
+            slot_idx = config.SLOTS.index(slot) if slot in config.SLOTS else 0
+        primary = slot_idx % len(accs)      # इस स्लॉट का अकाउंट: 09→पहला, 12→दूसरा, 15→तीसरा, 18→फिर पहला
         rot = accounts.Rotator(accs, primary)
         log(f"  {journal}: स्लॉट {slot} का अकाउंट = {accs[primary].email} (सारे ड्राफ़्ट इसी से)")
         subj = itertools.cycle(subj_list)
         # रोज़ नया subject: दिन के हिसाब से शुरुआत (दिन×20 + स्लॉट×5), इसलिए आज के 20 subject कल दोहराते नहीं
-        offset = (config.now_ist_dt().toordinal() * 20 + config.SLOTS.index(slot) * len(groups)) % len(subj_list)
+        offset = (config.now_ist_dt().toordinal() * 20 + slot_idx * len(groups)) % len(subj_list)
         for _ in range(offset):
             next(subj)
         hhmm = slot.replace(":", "")
@@ -173,7 +184,7 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
                 res = delivery.deliver(acc, emails, subject, html, mode)
                 ok_n, bad_n = _apply(book, sheets, journal, rows, emails, res, mode, batch)
                 log(f"  {journal} {batch} | {acc.email} | {len(emails)} BCC | {res.outcome} "
-                    f"(गए {ok_n}, विफल {bad_n}) {res.note}")
+                    f"(गए {ok_n}, विफल {bad_n}) {res.note}\n      विषय: {subject}\n      बॉडी: {body_peek(html)}")
                 if res.outcome == "done":
                     acc.sent += len(emails)
                     report.ok(journal, ok_n, draft=True)
@@ -201,7 +212,18 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
 
 def run_slot(book, a) -> None:
     from core import accounts, delivery, matter, report as rep, safety, sheets, subjects
+    sheet_slots = sheets.slot_list(book)
+    config.SLOTS = tuple(sheet_slots)                        # स्लॉट शीट (Time_Slots_Schedule) से तय
     slot = a.slot or config.current_slot()
+    if slot in sheet_slots:
+        slot_idx = sheet_slots.index(slot)
+    elif slot in config.DEFAULT_SLOTS and len(sheet_slots) == len(config.DEFAULT_SLOTS):
+        slot_idx = config.DEFAULT_SLOTS.index(slot)          # 06/08/10/12 → शीट के 1/2/3/4 वाले स्लॉट का क्रम
+        log(f"स्लॉट {slot} शीट के समयों ({', '.join(sheet_slots)}) में नहीं — क्रम {slot_idx + 1} वाली पंक्ति ली")
+    else:
+        mins = lambda s: int(s[:2]) * 60 + int(s[3:5])
+        slot_idx = min(range(len(sheet_slots)), key=lambda i: abs(mins(sheet_slots[i]) - mins(slot)))
+        log(f"स्लॉट {slot} शीट में नहीं — सबसे नज़दीकी {sheet_slots[slot_idx]} का क्रम लिया")
     month = config.month_label()
     report = rep.Report(a.mode, slot, month)
     if config.BOUNCE_CLEAN:                                  # खराब ईमेल पहले हटाओ, फिर नई चुनो
@@ -210,7 +232,7 @@ def run_slot(book, a) -> None:
             bounce.run(book, log)
         except Exception as e:
             log(f"बाउंस-सफ़ाई छोड़ी (काम जारी): {str(e)[:100]}")
-    plan = sheets.slot_plan(book, slot)
+    plan = sheets.slot_plan(book, slot, slot_idx)
     if not plan["active"]:
         log(f"स्लॉट {slot} Time_Slots_Schedule में Active नहीं — कुछ नहीं किया।")
         return
@@ -231,6 +253,8 @@ def run_slot(book, a) -> None:
             html = matter.load(book, j, month)[0]
             if (bad := safety.matter_problems(html, j)):
                 raise RuntimeError(f"matter अस्वीकृत: {bad}")
+            if (bp := delivery.body_problem("", html)):
+                raise RuntimeError(f"{j} matter खराब: {bp} (Matter_Setup जाँचो)")
             for w in safety.matter_warnings(html):
                 report.note(f"{j} matter चेतावनी: {w}")
             jobs.append((j, groups, html, subjects.load(book, j, month), accounts.load(book, j)))
@@ -246,7 +270,7 @@ def run_slot(book, a) -> None:
     deadline = time.time() + config.MAX_RUN_MINUTES * 60
     with ThreadPoolExecutor(max_workers=len(jobs)) as ex:    # तीनों जर्नल एक साथ (अलग अकाउंट, अलग थ्रेड)
         futs = [ex.submit(journal_worker, j, g, a.mode, slot, month, report, deadline, h, sl, accs,
-                          sheets.open_book, sheets, safety, delivery, accounts)
+                          sheets.open_book, sheets, safety, delivery, accounts, slot_idx)
                 for j, g, h, sl, accs in jobs]
         for f in futs:
             f.result()
