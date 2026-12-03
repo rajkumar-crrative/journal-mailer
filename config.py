@@ -34,6 +34,7 @@ ST_FAILED, ST_SKIPPED = "Failed", "Skipped"
 ST_SENDING, ST_CHECK = "Sending", "Check"   # Sending = भेजने से पहले दावा (दोबारा न जाए); Check = नतीजा अनिश्चित
 
 SLOTS = ("06:00", "08:00", "10:00", "12:00")
+DEFAULT_SLOTS = SLOTS                       # शीट न पढ़ पाए तो यही; शीट के स्लॉट इन्हें बदल देते हैं
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Kolkata"))
 EMAILS_PER_DRAFT = 50                 # लॉक: हमेशा 50 (BCC)
 DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))   # Time_Slots_Schedule से बदल सकता है
@@ -46,7 +47,7 @@ DELAY_DRAFT = (int(os.getenv("DELAY_DRAFT_MIN", 60)), int(os.getenv("DELAY_DRAFT
 DELAY_BATCH = (int(os.getenv("DELAY_BATCH_MIN", 120)), int(os.getenv("DELAY_BATCH_MAX", 240)))  # दो ड्राफ़्ट के बीच 2-4 मिनट
 TEST_GAP = int(os.getenv("TEST_GAP_SECONDS", 60))                # टेस्ट मेल के बीच 1 मिनट
 MAX_RUN_MINUTES = int(os.getenv("MAX_RUN_MINUTES", 45))          # एक स्लॉट रन की अधिकतम अवधि
-SMTP_RETRIES = int(os.getenv("SMTP_RETRIES", 2))
+SMTP_RETRIES = int(os.getenv("SMTP_RETRIES", 3))
 SAVE_DRAFT_BEFORE_SEND = os.getenv("SAVE_DRAFT_BEFORE_SEND", "1") == "1"
 MATTER_FONT_SCALE = float(os.getenv("MATTER_FONT_SCALE", 1.0))
 
@@ -74,12 +75,10 @@ def now_ist() -> str:
 def current_slot(now: datetime | None = None) -> str:
     env = os.getenv("SLOT")
     if env:
-        if env not in SLOTS:
-            raise ValueError(f"अमान्य SLOT: {env}")
         return env
     now = now or datetime.now(TZ)
     mins = now.hour * 60 + now.minute
-    return min(SLOTS, key=lambda s: abs(int(s[:2]) * 60 - mins))
+    return min(SLOTS, key=lambda s: abs(int(s[:2]) * 60 + int(s[3:5]) - mins))
 
 
 def account_password(journal: str, email: str) -> str:
@@ -99,3 +98,4 @@ MAX_REFUSED_RATIO = float(os.getenv("MAX_REFUSED_RATIO", "0.3"))   # एक ड�
 STRICT_MATTER = os.getenv("STRICT_MATTER", "0") == "1"   # 1 = स्पैमी matter पर जर्नल रोको (डिफ़ॉल्ट 0 = सिर्फ़ चेतावनी)
 BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट से पहले बाउंस-सफ़ाई
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
+TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
