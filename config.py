@@ -99,3 +99,5 @@ STRICT_MATTER = os.getenv("STRICT_MATTER", "0") == "1"   # 1 = स्पैम�
 BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट से पहले बाउंस-सफ़ाई
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
+
+VERSION = "2026-12-03-C"
