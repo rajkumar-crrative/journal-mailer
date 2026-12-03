@@ -36,13 +36,24 @@ def _templates(book, journal: str) -> list[str]:
 def load(book, journal: str, month: str | None = None) -> list[str]:
     """Active + सुरक्षित सब्जेक्ट, महीना भरे हुए।"""
     month = month or config.month_label()
-    out = []
-    for t in _templates(book, journal):
+    out, rejected = [], {}
+    tmpl = _templates(book, journal)
+    for t in tmpl:
         subj = _fill(t, month)
-        if subj and not safety.subject_problems(subj, journal):
-            out.append(subj)
+        bad = safety.subject_problems(subj, journal) if subj else ["खाली"]
+        if bad:
+            for b in bad:
+                rejected[b] = rejected.get(b, 0) + 1
+            continue
+        out.append(subj)
     if not out:
-        raise RuntimeError(f"{journal}: कोई सुरक्षित सब्जेक्ट नहीं मिला")
+        if not tmpl:
+            tabs = ", ".join(w.title for w in book.worksheets())
+            raise RuntimeError(f"{journal}: {config.TAB_SUBJECTS} में इस जर्नल का कोई चालू सब्जेक्ट ही नहीं मिला "
+                               f"(Journal_Category में '{journal}' या {journal}_Subject_Template कॉलम चाहिए; Active=No तो बंद)। टैब: {tabs}")
+        raise RuntimeError(f"{journal}: {len(tmpl)} सब्जेक्ट मिले पर सब नियम से रद्द — कारण: {rejected}")
+    if rejected:
+        print(f"[सब्जेक्ट] {journal}: {len(out)} ठीक, रद्द {sum(rejected.values())} {rejected}")
     return out
 
 
