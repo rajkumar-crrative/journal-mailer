@@ -277,12 +277,34 @@ def run_slot(book, a) -> None:
     report.emit()
 
 
+def _version_check():
+    """हर रन की शुरुआत में वर्ज़न + ज़रूरी फ़ाइलों की मौजूदगी — पुरानी/गायब फ़ाइल तुरंत दिखे।"""
+    import hashlib
+    base = os.path.dirname(os.path.abspath(__file__))
+    need = ["config.py", "core/sheets.py", "core/subjects.py", "core/safety.py", "core/delivery.py", "core/draft_imap.py",
+            "core/send_smtp.py", "core/bounce.py", "core/matter.py", "core/richtext.py"]
+    parts, missing = [], []
+    for f in need:
+        fp = os.path.join(base, f)
+        if os.path.exists(fp):
+            parts.append(f"{f.split('/')[-1]}:{hashlib.md5(open(fp,'rb').read()).hexdigest()[:5]}")
+        else:
+            missing.append(f)
+    log(f"वर्ज़न {getattr(config, 'VERSION', 'पुराना config')} | " + " ".join(parts))
+    if missing:
+        log(f"[गलती] ये फ़ाइलें repo में नहीं मिलीं: {', '.join(missing)}")
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and os.environ.get("AUTO_RUN") != "1":
+        log("[रोका] यह GitHub schedule से अपने-आप शुरू हुआ रन है और AUTO_RUN=1 नहीं — कुछ नहीं भेजा।")
+        raise SystemExit(0)
+
+
 def main():
     a = parse()
     if a.dry_run:
         os.environ["DRY_RUN"] = "1"
         config.DRY_RUN = True
     from core import sheets
+    _version_check()
     book = sheets.open_book()
     if a.verify:
         run_verify(book)
