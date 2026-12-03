@@ -10,10 +10,17 @@ import config
 from core import textutil
 
 
-def build_message(sender: str, recipients: list[str], subject: str, html: str) -> EmailMessage:
+def build_message(sender: str, recipients: list[str], subject: str, html: str,
+                  recipients_in_to: bool = False) -> EmailMessage:
+    """सामान्य मेल: To = भेजने वाला, सारे प्राप्तकर्ता BCC में।
+    टेस्ट मेल (recipients_in_to=True): आपकी निजी ईमेल सीधे To में (BCC नहीं)।"""
     msg = EmailMessage()
-    msg["From"], msg["To"] = sender, sender
-    msg["Bcc"] = ", ".join(recipients)
+    msg["From"] = sender
+    if recipients_in_to:
+        msg["To"] = ", ".join(recipients)
+    else:
+        msg["To"] = sender
+        msg["Bcc"] = ", ".join(recipients)
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
