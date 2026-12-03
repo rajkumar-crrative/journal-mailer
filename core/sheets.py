@@ -1,5 +1,6 @@
 """Google Sheets (gspread) रैपर: पढ़ना, Pending उठाना, Status बैच-अपडेट, स्लॉट-प्लान।"""
 import json
+import re
 import os
 
 import gspread
@@ -114,19 +115,37 @@ def _norm_slot(v) -> str:
     return s
 
 
-def slot_plan(book, slot: str) -> dict:
-    """Time_Slots_Schedule से: {'active': bool, 'drafts': {जर्नल: संख्या}}। पढ़ न सके तो डिफ़ॉल्ट।"""
+def slot_list(book) -> list[str]:
+    """Time_Slots_Schedule के Slot_Time (HH:MM) शीट के क्रम में। पढ़ न सके तो डिफ़ॉल्ट।"""
+    try:
+        out = []
+        for r in records(book, config.TAB_SLOTS):
+            v = str(r.get("Slot_Time", "")).strip()
+            if re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", v):
+                n = _norm_slot(v)
+                if n not in out:
+                    out.append(n)
+        return out or list(config.SLOTS)
+    except Exception:
+        return list(config.SLOTS)
+
+
+def slot_plan(book, slot: str, idx: int | None = None) -> dict:
+    """Time_Slots_Schedule से: {'active': bool, 'drafts': {जर्नल: संख्या}}। पढ़ न सके तो डिफ़ॉल्ट।
+    समय (slot) वाली पंक्ति न मिले तो idx वाले क्रम की पंक्ति ली जाती है।"""
     plan = {"active": True, "drafts": {j: config.DRAFTS_PER_SLOT for j in config.JOURNALS}}
     try:
-        for r in records(book, config.TAB_SLOTS):
-            if _norm_slot(r.get("Slot_Time", "")) != slot:
-                continue
-            plan["active"] = str(r.get("Active", "Yes")).strip().lower() == "yes"
+        rows = [r for r in records(book, config.TAB_SLOTS)
+                if re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", str(r.get("Slot_Time", "")).strip())]
+        pick = next((r for r in rows if _norm_slot(r.get("Slot_Time", "")) == slot), None)
+        if pick is None and idx is not None and 0 <= idx < len(rows):
+            pick = rows[idx]
+        if pick is not None:
+            plan["active"] = str(pick.get("Active", "Yes")).strip().lower() == "yes"
             for j in config.JOURNALS:
-                v = str(r.get(f"{j}_Drafts", "")).strip()
+                v = str(pick.get(f"{j}_Drafts", "")).strip()
                 if v:
                     plan["drafts"][j] = int(float(v))
-            break
     except Exception:
         pass
     return plan
