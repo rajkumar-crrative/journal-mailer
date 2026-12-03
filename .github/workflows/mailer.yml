@@ -18,13 +18,11 @@ on:
       run_main:
         description: "1 = मुख्य स्लॉट रन भी चलाओ"
         default: "1"
-  schedule:            # IST 06:00, 08:00, 10:00, 12:00 (UTC में)
-    - cron: "30 0 * * *"
-    - cron: "30 2 * * *"
-    - cron: "30 4 * * *"
-    - cron: "30 6 * * *"
+  # समय पर चलाने का काम cron-job.org करती है (GitHub को workflow_dispatch भेजकर)। यहाँ GitHub का अपना schedule नहीं है।
 
-concurrency: journal-mailer
+concurrency:
+  group: journal-mailer
+  cancel-in-progress: false
 
 jobs:
   send-emails:
