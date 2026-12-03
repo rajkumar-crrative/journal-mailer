@@ -42,16 +42,21 @@ def _body_text(msg) -> str:
     return "\n".join(parts)
 
 
-def failed_addresses(raw: bytes, own_emails: set[str], sheet_emails: set[str] | None = None) -> set[str]:
-    """एक बाउंस मेल से स्थायी रूप से विफल ईमेल। बाउंस न हो / अस्थायी हो तो खाली सेट।"""
+def _reason(text: str) -> str:
+    m = re.search(r"\b5\.\d{1,3}\.\d{1,3}\b[^\n]{0,70}", text) or PERMANENT.search(text)
+    return (m.group(0) if m else "Permanent failure").strip()[:90]
+
+
+def failed_addresses(raw: bytes, own_emails: set[str], sheet_emails: set[str] | None = None) -> dict:
+    """एक बाउंस मेल से स्थायी रूप से विफल ईमेल {ईमेल: कारण}। बाउंस न हो / अस्थायी हो तो खाली।"""
     msg = email.message_from_bytes(raw, policy=policy.default)
     if not SENDER_RE.search(str(msg.get("From", "")) + " " + str(msg.get("Subject", ""))):
-        return set()
+        return {}
     text = _body_text(msg)
     if not PERMANENT.search(text):
-        return set()
+        return {}
     if TRANSIENT.search(text) and not re.search(r"\b5\.\d{1,3}\.\d{1,3}\b|wasn'?t delivered|does not exist|user unknown", text, re.I):
-        return set()
+        return {}
     found = set()
     for rx in STRUCT:
         for m in rx.findall(text):
@@ -59,16 +64,17 @@ def failed_addresses(raw: bytes, own_emails: set[str], sheet_emails: set[str] | 
     if not found and sheet_emails:                       # ढाँचा न मिले तो शीट की ईमेल से मिलान
         found = {e.lower() for e in EMAIL_RE.findall(text)} & sheet_emails
     domains = {e.split("@")[-1] for e in own_emails}
-    return {e for e in found if e not in own_emails and e.split("@")[-1] not in domains
+    why = _reason(text)
+    return {e: why for e in found if e not in own_emails and e.split("@")[-1] not in domains
             and not SENDER_RE.search(e) and "@" in e}
 
 
-def collect(accounts_list, sheet_emails: set[str], days: int | None = None, log=print) -> set[str]:
+def collect(accounts_list, sheet_emails: set[str], days: int | None = None, log=print) -> dict:
     """सारे अकाउंट के Inbox से बाउंस हुई ईमेल।"""
     days = days or config.BOUNCE_DAYS
     since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
     own = {a.email.lower() for a in accounts_list}
-    out: set[str] = set()
+    out: dict = {}
     for acc in accounts_list:
         try:
             socket.setdefaulttimeout(40)
@@ -83,7 +89,8 @@ def collect(accounts_list, sheet_emails: set[str], days: int | None = None, log=
             for i in sorted(ids)[-300:]:
                 _, data = imap.fetch(i, "(BODY.PEEK[])")
                 if data and data[0] and isinstance(data[0], tuple):
-                    out |= failed_addresses(data[0][1], own, sheet_emails)
+                    for e, why in failed_addresses(data[0][1], own, sheet_emails).items():
+                        out.setdefault(e, (why, acc.email))
                     n += 1
             imap.logout()
             log(f"  बाउंस जाँच {acc.email}: {n} मेल पढ़े")
@@ -92,10 +99,49 @@ def collect(accounts_list, sheet_emails: set[str], days: int | None = None, log=
     return out
 
 
-def mark(book, bad: set[str], log=print) -> int:
-    """शीट के दोनों ईमेल-टैब में इन ईमेल का Status=Bounced (पहले से Bounced हो तो छोड़ो)।"""
+def _tracker_rows(book, items: list, log=print) -> None:
+    """Bounce_Tracker टैब (अगर है) में हर नई बाउंस-ईमेल की पंक्ति: कौन सी, क्यों, कब, किस अकाउंट पर।
+    items = [(टैब, ईमेल, कारण, अकाउंट)]. ARP/RPA की ईमेल पहले 3 कॉलम में, PCR की अगले 3 में।"""
+    try:
+        ws = book.worksheet("Bounce_Tracker")
+    except Exception:
+        return
+    vals = ws.get_all_values()
+    head = [h.strip() for h in vals[0]] if vals else []
+    need = ["RPA_ARP_Bounced_Email", "RPA_ARP_Issue_Type", "RPA_ARP_Detail_Status", "PCR_Bounced_Email",
+            "PCR_Issue_Type", "PCR_Detail_Status", "Detected_Date", "Source_Account"]
+    if any(n not in head for n in need):
+        log("  Bounce_Tracker के हेडर अलग हैं — वहाँ नहीं लिखा")
+        return
+    idx = {n: head.index(n) for n in need}
+    last = 1
+    for r, row in enumerate(vals[1:], start=2):
+        if any(str(c).strip() for c in row):
+            last = r
     from core import sheets
-    total = 0
+    seen = {str(r[idx[k]]).strip().lower() for r in vals[1:] for k in ("RPA_ARP_Bounced_Email", "PCR_Bounced_Email")
+            if idx[k] < len(r) and str(r[idx[k]]).strip()}
+    upd, row_no = [], last + 1
+    for tab, em, why, acc in items:
+        if em.lower() in seen:
+            continue
+        pre = "RPA_ARP" if tab == config.TAB_ARP_RPA else "PCR"
+        data = {f"{pre}_Bounced_Email": em, f"{pre}_Issue_Type": "Invalid / non-existent address",
+                f"{pre}_Detail_Status": f"Marked Bounced — {why}", "Detected_Date": config.now_ist(),
+                "Source_Account": acc}
+        for k, v in data.items():
+            upd.append({"range": f"{sheets.col_letter(idx[k] + 1)}{row_no}", "values": [[v]]})
+        row_no += 1
+    if upd and not config.DRY_RUN:
+        ws.batch_update(upd)
+    log(f"  Bounce_Tracker: {len({u['range'][1:] for u in upd}) if upd else 0} नई पंक्तियाँ")
+
+
+def mark(book, bad: dict, log=print) -> int:
+    """शीट के दोनों ईमेल-टैब में इन ईमेल का Status=Bounced; नई वाली Bounce_Tracker में भी दर्ज।
+    bad = {ईमेल: (कारण, अकाउंट)} या {ईमेल: कारण}।"""
+    from core import sheets
+    total, items = 0, []
     for tab in (config.TAB_ARP_RPA, config.TAB_PCR):
         ws = book.worksheet(tab)
         vals = ws.get_all_values()
@@ -110,10 +156,15 @@ def mark(book, bad: set[str], log=print) -> int:
             st = (row[si] if si < len(row) else "").strip()
             if e in bad and st != ST_BOUNCED:
                 upd.append({"range": f"{L}{r}", "values": [[ST_BOUNCED]]})
+                v = bad[e]
+                why, acc = (v if isinstance(v, tuple) else (v, ""))
+                items.append((tab, e, why, acc))
         if upd and not config.DRY_RUN:
             ws.batch_update(upd)
         log(f"  {tab}: {len(upd)} ईमेल Bounced{' (dry-run: लिखा नहीं)' if config.DRY_RUN else ''}")
         total += len(upd)
+    if items:
+        _tracker_rows(book, items, log)
     return total
 
 
