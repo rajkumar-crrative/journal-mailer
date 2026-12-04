@@ -12,15 +12,21 @@ from core import textutil
 
 def build_message(sender: str, recipients: list[str], subject: str, html: str,
                   recipients_in_to: bool = False) -> EmailMessage:
-    """सामान्य मेल: To = भेजने वाला, सारे प्राप्तकर्ता BCC में।
+    """सामान्य मेल: पहली TO_COUNT (10) ईमेल To में, बाकी (40) BCC में। हमारी अपनी ईमेल To/BCC में नहीं (सिर्फ़ From)।
     टेस्ट मेल (recipients_in_to=True): आपकी निजी ईमेल सीधे To में (BCC नहीं)।"""
+    sender_l = sender.strip().lower()
+    recipients = [r for r in recipients if r.strip().lower() != sender_l and not config.is_own(r)]   # अपनी ईमेल कहीं नहीं
     msg = EmailMessage()
     msg["From"] = sender
     if recipients_in_to:
         msg["To"] = ", ".join(recipients)
     else:
-        msg["To"] = sender
-        msg["Bcc"] = ", ".join(recipients)
+        n = max(0, config.TO_COUNT)
+        to_part, bcc_part = recipients[:n], recipients[n:]
+        if to_part:
+            msg["To"] = ", ".join(to_part)
+        if bcc_part:
+            msg["Bcc"] = ", ".join(bcc_part)
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
