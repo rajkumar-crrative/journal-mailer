@@ -32,6 +32,9 @@ def body_problem(subject: str, html: str) -> str:
 
 def deliver(acc, recipients: list[str], subject: str, html: str, mode: str,
             recipients_in_to: bool = False) -> Result:
+    recipients = [r for r in recipients if not config.is_own(r)]     # दूसरी सुरक्षा: अपने अकाउंट पर कभी नहीं
+    if not recipients:
+        return Result("revert", note="भेजा नहीं — कोई वैध प्राप्तकर्ता नहीं बचा")
     bad = body_problem(subject, html)
     if bad:                                               # बॉडी में matter न हो तो कभी मत भेजो
         return Result("revert", note=f"भेजा नहीं — {bad}")
