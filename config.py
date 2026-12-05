@@ -96,13 +96,42 @@ def now_ist() -> str:
     return datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
+SLOT_WINDOW_MIN = int(os.getenv("SLOT_WINDOW_MIN", "120"))     # हर स्लॉट की विंडो (मिनट): शुरू होने से 2 घंटे तक वही स्लॉट एक्टिव
+
+
+def _mins(hhmm: str) -> int:
+    h, m = str(hhmm).strip().split(":")[:2]
+    return int(h) * 60 + int(m[:2])
+
+
+def norm_slot(s: str) -> str:
+    """'6:00' / '06:00' / '6:0' → '06:00'"""
+    m = _mins(s)
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def slot_for_time(hhmm: str, slots=None) -> tuple[str, str]:
+    """किसी भी समय पर एक्टिव स्लॉट (स्लॉट, कारण)। सख़्त मिनट-मैच नहीं:
+    स्लॉट S की विंडो = [S, S+2 घंटे)। उस विंडो में कभी भी रन करो तो वही स्लॉट मिलता है।
+    विंडो ख़त्म हो चुकी हो तो भी सबसे हाल में शुरू हुआ स्लॉट; पहले स्लॉट से पहले का समय हो तो पहला स्लॉट।"""
+    slots = sorted(slots or SLOTS, key=_mins)
+    t = _mins(hhmm)
+    started = [s for s in slots if _mins(s) <= t]
+    if not started:
+        return slots[0], "पहले स्लॉट से पहले का समय — पहला स्लॉट लिया"
+    s = started[-1]
+    late = t - _mins(s)
+    if late < SLOT_WINDOW_MIN:
+        return s, f"स्लॉट {s} की विंडो चालू ({late} मिनट देर से)"
+    return s, f"स्लॉट {s} की विंडो ख़त्म ({late} मिनट बाद) — फिर भी वही स्लॉट लिया"
+
+
 def current_slot(now: datetime | None = None) -> str:
     env = os.getenv("SLOT")
     if env:
-        return env
+        return norm_slot(env)
     now = now or datetime.now(TZ)
-    mins = now.hour * 60 + now.minute
-    return min(SLOTS, key=lambda s: abs(int(s.split(":")[0]) * 60 + int(s.split(":")[1][:2]) - mins))
+    return slot_for_time(now.strftime("%H:%M"))[0]
 
 
 def account_password(journal: str, email: str) -> str:
@@ -124,4 +153,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2026-12-04-H"
+VERSION = "2026-12-05-J"
