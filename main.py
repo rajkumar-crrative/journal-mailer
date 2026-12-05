@@ -212,18 +212,19 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
 
 def run_slot(book, a) -> None:
     from core import accounts, delivery, matter, report as rep, safety, sheets, subjects
-    sheet_slots = sheets.slot_list(book)
-    config.SLOTS = tuple(sheet_slots)                        # स्लॉट शीट (Time_Slots_Schedule) से तय
-    slot = a.slot or config.current_slot()
-    if slot in sheet_slots:
-        slot_idx = sheet_slots.index(slot)
-    elif slot in config.DEFAULT_SLOTS and len(sheet_slots) == len(config.DEFAULT_SLOTS):
-        slot_idx = config.DEFAULT_SLOTS.index(slot)          # 06/08/10/12 → शीट के 1/2/3/4 वाले स्लॉट का क्रम
-        log(f"स्लॉट {slot} शीट के समयों ({', '.join(sheet_slots)}) में नहीं — क्रम {slot_idx + 1} वाली पंक्ति ली")
+    slot = (a.slot or "").strip()
+    now_hm = config.now_ist_dt().strftime("%H:%M")
+    if not slot:                                             # खाली = अभी के समय की 2-घंटे वाली विंडो का स्लॉट
+        slot, why = config.slot_for_time(now_hm)
+        log(f"स्लॉट खाली — अभी {now_hm}: {why}")
     else:
-        mins = lambda s: int(s[:2]) * 60 + int(s[3:5])
-        slot_idx = min(range(len(sheet_slots)), key=lambda i: abs(mins(sheet_slots[i]) - mins(slot)))
-        log(f"स्लॉट {slot} शीट में नहीं — सबसे नज़दीकी {sheet_slots[slot_idx]} का क्रम लिया")
+        slot = config.norm_slot(slot)                        # "6:00" → "06:00"
+        if slot not in config.SLOTS:                         # दिया समय स्लॉट का समय नहीं → उसी समय की विंडो वाला स्लॉट
+            real, why = config.slot_for_time(slot)
+            log(f"दिया समय {slot} स्लॉट-समय नहीं — {why}")
+            slot = real
+    slot_idx = config.SLOTS.index(slot)                      # अकाउंट/सब्जेक्ट/प्लान सब इसी एक क्रम से (दूसरे स्लॉट की ID नहीं मिलेगी)
+    log(f"सक्रिय स्लॉट {slot} (क्रम {slot_idx + 1}/{len(config.SLOTS)}) — अब अकाउंट इसी क्रम से")
     month = config.month_label()
     report = rep.Report(a.mode, slot, month)
     if config.BOUNCE_CLEAN:                                  # खराब ईमेल पहले हटाओ, फिर नई चुनो
