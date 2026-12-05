@@ -19,7 +19,34 @@ def get_client():
         creds = Credentials.from_service_account_file(config.CREDENTIALS_FILE, scopes=SCOPES)
     else:
         raise FileNotFoundError("credentials.json या GOOGLE_CREDENTIALS_JSON चाहिए")
-    return gspread.authorize(creds)
+    client = gspread.authorize(creds)
+    _add_retry(client)
+    return client
+
+
+def _add_retry(client) -> None:
+    """Google 'Quota exceeded (429)' या अस्थायी 5xx पर रुकने के बजाय इंतज़ार करके दोबारा कोशिश (हर API कॉल पर)।
+    Read quota 60/मिनट है — रुकने पर अगले मिनट में खुल जाता है।"""
+    import time
+    target = getattr(client, "http_client", None) or client
+    if getattr(target, "_retry_wrapped", False) or not hasattr(target, "request"):
+        return
+    orig = target.request
+    waits = (20, 40, 60, 60, 60, 60)
+
+    def wrapped(*a, **kw):
+        for i in range(len(waits) + 1):
+            try:
+                return orig(*a, **kw)
+            except gspread.exceptions.APIError as e:
+                code = getattr(getattr(e, "response", None), "status_code", 0)
+                if code not in (429, 500, 502, 503) or i == len(waits):
+                    raise
+                print(f"[शीट] Google {code} (कोटा/व्यस्त) — {waits[i]} सेकंड रुककर दोबारा कोशिश {i + 1}/{len(waits)}", flush=True)
+                time.sleep(waits[i])
+
+    target.request = wrapped
+    target._retry_wrapped = True
 
 
 def open_book(client=None):
@@ -137,7 +164,11 @@ def slot_plan(book, slot: str, idx: int | None = None) -> dict:
     try:
         rows = [r for r in records(book, config.TAB_SLOTS)
                 if re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", str(r.get("Slot_Time", "")).strip())]
-        pick = next((r for r in rows if _norm_slot(r.get("Slot_Time", "")) == slot), None)
+        pick = None
+        if idx is not None and len(rows) == len(config.SLOTS) and 0 <= idx < len(rows):
+            pick = rows[idx]                                  # शीट में उतनी ही पंक्तियाँ → स्लॉट के क्रम वाली पंक्ति
+        if pick is None:
+            pick = next((r for r in rows if _norm_slot(r.get("Slot_Time", "")) == slot), None)
         if pick is None and idx is not None and 0 <= idx < len(rows):
             pick = rows[idx]
         if pick is not None:
