@@ -7,12 +7,18 @@ from collections import defaultdict
 class Report:
     def __init__(self, mode: str, slot: str, month: str):
         self.mode, self.slot, self.month = mode, slot, month
+        self.dry = False                                  # dry-run में कुछ नहीं जाता — रिपोर्ट साफ़ लिखे
         self.stats = defaultdict(lambda: {"ok": 0, "fail": 0, "drafts": 0})
         self.notes: list[str] = []
+        self.planned: dict[str, str] = {}                 # जर्नल → स्लॉट की तय ID
+        self.by_acc = defaultdict(lambda: defaultdict(int))   # जर्नल → {ID: गए ईमेल}
+        self.nocopy = defaultdict(int)                    # जर्नल → Sent में कॉपी न बनने वाले ड्राफ़्ट
         self._lock = threading.Lock()
 
-    def ok(self, journal, n=1, draft=False):
+    def ok(self, journal, n=1, draft=False, acct=""):
         with self._lock:
+            if acct:
+                self.by_acc[journal][acct] += n
             self.stats[journal]["ok"] += n
             self.stats[journal]["drafts"] += int(draft)
 
@@ -27,10 +33,18 @@ class Report:
             self.notes.append(text)
 
     def render(self) -> str:
-        lines = [f"## रिपोर्ट — मोड={self.mode}, स्लॉट={self.slot}, महीना={self.month}",
-                 "| जर्नल | सफल | विफल | ड्राफ़्ट |", "|---|---|---|---|"]
-        for j, s in self.stats.items():
-            lines.append(f"| {j} | {s['ok']} | {s['fail']} | {s['drafts']} |")
+        lines = []
+        if self.dry:
+            lines += ["## ⚠️ DRY-RUN — इस रन में कोई मेल नहीं गया, शीट में कुछ नहीं लिखा", "(नीचे की गिनती नकली है। असली भेजने के लिए workflow में dry_run=0 रखें)", ""]
+        lines += [f"## रिपोर्ट — मोड={self.mode}, स्लॉट={self.slot}, महीना={self.month}",
+                 "| जर्नल | तय ID | असल में गए (ID: ईमेल) | सफल | विफल | ड्राफ़्ट |", "|---|---|---|---|---|---|"]
+        for j in sorted(set(self.stats) | set(self.planned)):
+            s = self.stats[j]
+            sent = ", ".join(f"{a}: {n}" for a, n in self.by_acc[j].items()) or "—"
+            ok_id = "" if not self.planned.get(j) or set(a.lower() for a in self.by_acc[j]) <= {self.planned[j].lower()} else " ⚠ तय ID से अलग!"
+            lines.append(f"| {j} | {self.planned.get(j, '—')} | {sent}{ok_id} | {s['ok']} | {s['fail']} | {s['drafts']} |")
+            if self.nocopy[j]:
+                self.notes.append(f"{j}: {self.nocopy[j]} ड्राफ़्ट की कॉपी Sent फ़ोल्डर में नहीं बनी (मेल गए, पर Sent में नहीं दिखेंगे)")
         lines += [f"- {n}" for n in self.notes]
         return "\n".join(lines)
 
