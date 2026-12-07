@@ -10,8 +10,8 @@ on:
         description: "06:00 / 08:00 / 10:00 / 12:00 (खाली = अपने-आप)"
         default: ""
       dry_run:
-        description: "1 = मुख्य रन सिर्फ़ टेस्ट (कुछ नहीं बनेगा/भेजेगा/लिखेगा)"
-        default: "1"
+        description: "0 = असली मेल जाएँगे (सामान्य) | 1 = सिर्फ़ जाँच, कोई मेल नहीं जाएगा"
+        default: "0"
       run_test:
         description: "1 = Test_Check के 8 मेल भी भेजो (असली मेल जाते हैं)"
         default: "0"
@@ -43,6 +43,7 @@ jobs:
       PASS_PCR_EDITORIAL: ${{ secrets.PASS_PCR_EDITORIAL }}
       DELAY_BATCH_MIN: ${{ vars.DELAY_BATCH_MIN || '120' }}
       DELAY_BATCH_MAX: ${{ vars.DELAY_BATCH_MAX || '240' }}
+      SLOT_TIMES: ${{ vars.SLOT_TIMES }}   # खाली = 06,08,10,12; अपने समय चाहिए तो Variable SLOT_TIMES = 14:00,16:00,18:00,20:00
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
