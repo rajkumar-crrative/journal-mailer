@@ -59,6 +59,20 @@ def is_own(email: str) -> bool:
     return str(email).strip().lower() in OWN_EMAILS
 
 
+# हर स्लॉट (क्रम से) में हर जर्नल की तय भेजने वाली ID। 5वाँ स्लॉट हो तो फिर पहले से (क्रम % 4)।
+SLOT_ACCOUNTS = (
+    {"IJRPA": "editor@ijrpa.com",    "IJARP": "editor@ijarp.com",    "PCR": "editor@pcrjournal.com"},      # स्लॉट 1 (06:00)
+    {"IJRPA": "Publisher@ijrpa.com", "IJARP": "admin@ijarp.com",     "PCR": "editorial@pcrjournal.com"},   # स्लॉट 2 (08:00)
+    {"IJRPA": "editorial@ijrpa.com", "IJARP": "editorial@ijarp.com", "PCR": "editor@pcrjournal.com"},      # स्लॉट 3 (10:00)
+    {"IJRPA": "editor@ijrpa.com",    "IJARP": "editor@ijarp.com",    "PCR": "editorial@pcrjournal.com"},   # स्लॉट 4 (12:00)
+)
+STRICT_SLOT_ACCOUNT = os.getenv("STRICT_SLOT_ACCOUNT", "1") == "1"   # 1 = तय ID से न जा सके तो उस जर्नल को रोको, दूसरी ID से कभी नहीं
+
+
+def slot_account(slot_idx: int, journal: str):
+    return SLOT_ACCOUNTS[slot_idx % len(SLOT_ACCOUNTS)].get(journal)
+
+
 TO_COUNT = int(os.getenv("TO_COUNT", "10"))   # हर ड्राफ़्ट की 50 में से इतनी ईमेल To में, बाकी BCC में
 EMAILS_PER_DRAFT = 50                 # लॉक: हमेशा 50 (BCC)
 DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))   # Time_Slots_Schedule से बदल सकता है
@@ -153,4 +167,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2026-12-05-J"
+VERSION = "2026-12-07-M"
