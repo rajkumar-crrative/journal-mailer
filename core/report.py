@@ -12,13 +12,21 @@ class Report:
         self.notes: list[str] = []
         self.planned: dict[str, str] = {}                 # जर्नल → स्लॉट की तय ID
         self.by_acc = defaultdict(lambda: defaultdict(int))   # जर्नल → {ID: गए ईमेल}
+        self.froms = defaultdict(lambda: defaultdict(int))    # जर्नल → {From ID: गए ईमेल}
+        self.groups: dict[str, tuple] = {}                # जर्नल → (स्लॉट, लॉगिन/मुख्य ID, ग्रुप की From IDs)
         self.nocopy = defaultdict(int)                    # जर्नल → Sent में कॉपी न बनने वाले ड्राफ़्ट
         self._lock = threading.Lock()
 
-    def ok(self, journal, n=1, draft=False, acct=""):
+    def group(self, journal, slot, login, ids):
+        with self._lock:
+            self.groups[journal] = (slot, login, tuple(ids))
+
+    def ok(self, journal, n=1, draft=False, acct="", frm=""):
         with self._lock:
             if acct:
                 self.by_acc[journal][acct] += n
+            if frm:
+                self.froms[journal][frm] += n
             self.stats[journal]["ok"] += n
             self.stats[journal]["drafts"] += int(draft)
 
@@ -45,6 +53,15 @@ class Report:
             lines.append(f"| {j} | {self.planned.get(j, '—')} | {sent}{ok_id} | {s['ok']} | {s['fail']} | {s['drafts']} |")
             if self.nocopy[j]:
                 self.notes.append(f"{j}: {self.nocopy[j]} ड्राफ़्ट की कॉपी Sent फ़ोल्डर में नहीं बनी (मेल गए, पर Sent में नहीं दिखेंगे)")
+        if self.groups:
+            lines += ["", "### From IDs — किस जर्नल में किस ग्रुप की किन IDs से मेल गए",
+                      "| जर्नल | स्लॉट | मुख्य ID (लॉगिन/ग्रुप) | ग्रुप की From IDs | असल में From में गईं (ID: ईमेल) |", "|---|---|---|---|---|"]
+            for j in sorted(self.groups):
+                slot, login, ids = self.groups[j]
+                used = ", ".join(f"{a}: {n}" for a, n in self.froms[j].items()) or "—"
+                out = [a for a in self.froms[j] if a.lower() not in {x.lower() for x in ids}]
+                flag = " ⚠ ग्रुप से बाहर की ID!" if out else ""
+                lines.append(f"| {j} | {slot} | {login} | {', '.join(ids)} | {used}{flag} |")
         lines += [f"- {n}" for n in self.notes]
         return "\n".join(lines)
 
