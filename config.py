@@ -47,8 +47,42 @@ def _slots_from_env():
 SLOTS = _slots_from_env()
 DEFAULT_SLOTS = SLOTS                       # शीट न पढ़ पाए तो यही; शीट के स्लॉट इन्हें बदल देते हैं
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Kolkata"))
-# हमारे अपने 8 अकाउंट — इन पर कभी कोई मेल नहीं जाएगा (To/Bcc/लिफ़ाफ़ा, कहीं नहीं)। और जोड़ने हों तो Variable OWN_EXTRA = a@x.com,b@y.com
-OWN_EMAILS = frozenset(e.lower() for e in (
+# 5-ID "From" रोटेशन: हर लॉगिन ID (ग्रुप) के साथ जुड़ी From IDs (मुख्य + aliases)। ड्राफ़्ट 1 → पहली ID, ड्राफ़्ट 2 → दूसरी …
+# 4 ID वाले ग्रुप में 5वाँ ड्राफ़्ट फिर पहली ID से। लॉगिन/SMTP/IMAP हमेशा ग्रुप की मुख्य (लॉगिन) ID से ही होता है।
+FROM_GROUPS = {
+    "IJRPA": {
+        "editor@ijrpa.com":    ("editorial@ijrpa.com", "editor@ijrpa.com", "editors@ijrpa.com", "information@ijrpa.com", "informing@ijrpa.com"),
+        "publisher@ijrpa.com": ("publisher@ijrpa.com", "info@ijrpa.com", "invitation@ijrpa.com", "journal@ijrpa.com"),
+        "editorial@ijrpa.com": ("editorial@ijrpa.com", "article@ijrpa.com", "editorials@ijrpa.com", "publication@ijrpa.com", "submition@ijrpa.com"),
+    },
+    "IJARP": {
+        "admin@ijarp.com":     ("admin@ijarp.com", "admins@ijarp.com", "article@ijarp.com", "publishing@ijarp.com"),
+        "editorial@ijarp.com": ("editorial@ijarp.com", "editorials@ijarp.com", "journal@ijarp.com", "manuscript@ijarp.com", "submition@ijarp.com"),
+        "editor@ijarp.com":    ("editor@ijarp.com", "information@ijarp.com", "informing@ijarp.com", "publisher@ijarp.com"),
+    },
+    "PCR": {
+        "editor@pcrjournal.com":    ("editor@pcrjournal.com", "admin@pcrjournal.com", "editors@pcrjournal.com", "publication@pcrjournal.com", "publisher@pcrjournal.com"),
+        "editorial@pcrjournal.com": ("editorial@pcrjournal.com", "information@pcrjournal.com", "informing@pcrjournal.com", "submit@pcrjournal.com", "submition@pcrjournal.com"),
+    },
+}
+ALIAS_FROM = os.getenv("ALIAS_FROM", "1") == "1"                  # 0 = रोटेशन बंद, पहले की तरह सिर्फ़ लॉगिन ID From में
+ALIAS_ENVELOPE = os.getenv("ALIAS_ENVELOPE", "from")              # from = लिफ़ाफ़ा भी From ID का | login = लिफ़ाफ़ा लॉगिन ID का
+
+
+def from_ids(journal: str, login: str) -> tuple:
+    """इस जर्नल के लॉगिन ID के ग्रुप की सारी From IDs (न मिले तो सिर्फ़ लॉगिन ID)।"""
+    ids = FROM_GROUPS.get(journal, {}).get(str(login).strip().lower())
+    return tuple(ids) if (ids and ALIAS_FROM) else (login,)
+
+
+def from_for_draft(journal: str, login: str, n: int) -> str:
+    """n = 0 से शुरू ड्राफ़्ट-क्रम। रोटेशन: n % ग्रुप-की-IDs।"""
+    ids = from_ids(journal, login)
+    return ids[n % len(ids)]
+
+
+# हमारे अपने 8 अकाउंट + उनकी सारी From IDs (aliases) — इन पर कभी कोई मेल नहीं जाएगा (To/Bcc/लिफ़ाफ़ा, कहीं नहीं)। और जोड़ने हों तो Variable OWN_EXTRA = a@x.com,b@y.com
+OWN_EMAILS = frozenset(a.lower() for g in FROM_GROUPS.values() for ids in g.values() for a in ids) | frozenset(e.lower() for e in (
     "editor@ijrpa.com", "Publisher@ijrpa.com", "editorial@ijrpa.com",
     "editor@ijarp.com", "admin@ijarp.com", "editorial@ijarp.com",
     "editor@pcrjournal.com", "editorial@pcrjournal.com")) | frozenset(
@@ -86,6 +120,8 @@ DELAY_BATCH = (int(os.getenv("DELAY_BATCH_MIN", 120)), int(os.getenv("DELAY_BATC
 TEST_GAP = int(os.getenv("TEST_GAP_SECONDS", 60))                # टेस्ट मेल के बीच 1 मिनट
 MAX_RUN_MINUTES = int(os.getenv("MAX_RUN_MINUTES", 45))          # एक स्लॉट रन की अधिकतम अवधि
 SMTP_RETRIES = int(os.getenv("SMTP_RETRIES", 3))
+DATA_RETRY = int(os.getenv("DATA_RETRY", "1"))            # बॉडी भेजते समय कनेक्शन टूटे तो वही मेल (वही Message-ID) इतनी बार दोबारा; 0 = कभी नहीं
+DATA_RETRY_WAIT = int(os.getenv("DATA_RETRY_WAIT", "60"))   # दोबारा से पहले इंतज़ार (सेकंड)
 SAVE_DRAFT_BEFORE_SEND = os.getenv("SAVE_DRAFT_BEFORE_SEND", "1") == "1"
 MATTER_FONT_SCALE = float(os.getenv("MATTER_FONT_SCALE", 1.0))
 
@@ -167,4 +203,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2026-12-07-M"
+VERSION = "2026-12-16-P"
