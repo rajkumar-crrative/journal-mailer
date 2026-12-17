@@ -13,6 +13,7 @@ class Report:
         self.planned: dict[str, str] = {}                 # जर्नल → स्लॉट की तय ID
         self.by_acc = defaultdict(lambda: defaultdict(int))   # जर्नल → {ID: गए ईमेल}
         self.froms = defaultdict(lambda: defaultdict(int))    # जर्नल → {From ID: गए ईमेल}
+        self.fdrafts = defaultdict(lambda: defaultdict(int))  # जर्नल → {From ID: ड्राफ़्ट संख्या}
         self.groups: dict[str, tuple] = {}                # जर्नल → (स्लॉट, लॉगिन/मुख्य ID, ग्रुप की From IDs)
         self.nocopy = defaultdict(int)                    # जर्नल → Sent में कॉपी न बनने वाले ड्राफ़्ट
         self._lock = threading.Lock()
@@ -27,6 +28,7 @@ class Report:
                 self.by_acc[journal][acct] += n
             if frm:
                 self.froms[journal][frm] += n
+                self.fdrafts[journal][frm] += int(draft)
             self.stats[journal]["ok"] += n
             self.stats[journal]["drafts"] += int(draft)
 
@@ -54,14 +56,15 @@ class Report:
             if self.nocopy[j]:
                 self.notes.append(f"{j}: {self.nocopy[j]} ड्राफ़्ट की कॉपी Sent फ़ोल्डर में नहीं बनी (मेल गए, पर Sent में नहीं दिखेंगे)")
         if self.groups:
-            lines += ["", "### From IDs — किस जर्नल में किस ग्रुप की किन IDs से मेल गए",
-                      "| जर्नल | स्लॉट | मुख्य ID (लॉगिन/ग्रुप) | ग्रुप की From IDs | असल में From में गईं (ID: ईमेल) |", "|---|---|---|---|---|"]
+            lines += ["", "### From IDs — किस जर्नल में किन From IDs से मेल गए",
+                      "| जर्नल | स्लॉट | मुख्य ID (लॉगिन) | इस्तेमाल हुई From IDs (ड्राफ़्ट × ईमेल) | कुल IDs |", "|---|---|---|---|---|"]
             for j in sorted(self.groups):
                 slot, login, ids = self.groups[j]
-                used = ", ".join(f"{a}: {n}" for a, n in self.froms[j].items()) or "—"
-                out = [a for a in self.froms[j] if a.lower() not in {x.lower() for x in ids}]
-                flag = " ⚠ ग्रुप से बाहर की ID!" if out else ""
-                lines.append(f"| {j} | {slot} | {login} | {', '.join(ids)} | {used}{flag} |")
+                grp = {x.lower() for x in ids}
+                used = ", ".join(f"{a} ({self.fdrafts[j][a]}×{n // max(self.fdrafts[j][a], 1)})" for a, n in self.froms[j].items()) or "—"
+                n_used = len({a.lower() for a in self.froms[j]} & grp)
+                flag = " ⚠ ग्रुप से बाहर की ID!" if any(a.lower() not in grp for a in self.froms[j]) else ""
+                lines.append(f"| {j} | {slot} | {login} | {used}{flag} | {n_used}/{len(grp)} इस्तेमाल |")
         lines += [f"- {n}" for n in self.notes]
         return "\n".join(lines)
 
