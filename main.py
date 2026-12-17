@@ -191,14 +191,21 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
                 if not safety.within_daily_cap(acc.sent, len(emails)):
                     acc.disabled, acc.note = True, "दैनिक सीमा"
                     continue
+                frm = config.from_for_draft(journal, acc.email, n - 1)        # 5-ID रोटेशन: ड्राफ़्ट n → ग्रुप की n-वीं From ID
+                report.group(journal, slot, acc.email, config.from_ids(journal, acc.email))
                 sheets.update_status(book, journal, rows, config.ST_SENDING, batch, config.now_ist())  # दावा
-                res = delivery.deliver(acc, emails, subject, html, mode)
+                try:
+                    res = delivery.deliver(acc, emails, subject, html, mode, from_addr=frm)
+                except Exception as e:                       # अनपेक्षित गलती: पंक्तियाँ "Sending" में अटकें नहीं; Check = सुरक्षित (दोहराव नहीं)
+                    res = delivery.Result("unknown", note=f"अनपेक्षित गलती: {str(e)[:120]}")
                 ok_n, bad_n = _apply(book, sheets, journal, rows, emails, res, mode, batch)
-                log(f"  {journal} {batch} | {acc.email} | {len(emails)} BCC | {res.outcome} "
+                log(f"  {journal} {batch} | लॉगिन {acc.email} | From {res.from_used or frm} | {len(emails)} BCC | {res.outcome} "
                     f"(गए {ok_n}, विफल {bad_n}) {res.note}\n      विषय: {subject}\n      बॉडी: {body_peek(html)}")
                 if res.outcome == "done":
                     acc.sent += len(emails)
-                    report.ok(journal, ok_n, draft=True, acct=acc.email)
+                    report.ok(journal, ok_n, draft=True, acct=acc.email, frm=res.from_used or frm)
+                    if "ठुकराई" in (res.note or "") and "alias" in (res.note or ""):
+                        report.note(f"{journal}: {batch} — {res.note[:160]}")
                     if "Sent-कॉपी नहीं" in (res.note or ""):
                         report.nocopy[journal] += 1
                     if bad_n:
