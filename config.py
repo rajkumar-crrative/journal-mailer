@@ -51,7 +51,7 @@ TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Kolkata"))
 # 4 ID वाले ग्रुप में 5वाँ ड्राफ़्ट फिर पहली ID से। लॉगिन/SMTP/IMAP हमेशा ग्रुप की मुख्य (लॉगिन) ID से ही होता है।
 FROM_GROUPS = {
     "IJRPA": {
-        "editor@ijrpa.com":    ("editorial@ijrpa.com", "editor@ijrpa.com", "editors@ijrpa.com", "information@ijrpa.com", "informing@ijrpa.com"),
+        "editor@ijrpa.com":    ("editor@ijrpa.com", "editors@ijrpa.com", "information@ijrpa.com", "informing@ijrpa.com"),   # editorial@ यहाँ नहीं: वह अलग मेलबॉक्स (ग्रुप 3) है, alias नहीं — Hostinger ने ठुकराया (17-Dec)
         "publisher@ijrpa.com": ("publisher@ijrpa.com", "info@ijrpa.com", "invitation@ijrpa.com", "journal@ijrpa.com"),
         "editorial@ijrpa.com": ("editorial@ijrpa.com", "article@ijrpa.com", "editorials@ijrpa.com", "publication@ijrpa.com", "submition@ijrpa.com"),
     },
@@ -107,7 +107,7 @@ def slot_account(slot_idx: int, journal: str):
     return SLOT_ACCOUNTS[slot_idx % len(SLOT_ACCOUNTS)].get(journal)
 
 
-TO_COUNT = int(os.getenv("TO_COUNT", "10"))   # हर ड्राफ़्ट की 50 में से इतनी ईमेल To में, बाकी BCC में
+TO_COUNT = int(os.getenv("TO_COUNT", "45"))   # हर ड्राफ़्ट की 50 में से इतनी ईमेल To में (45), बाकी (5) BCC में
 EMAILS_PER_DRAFT = 50                 # लॉक: हमेशा 50 (BCC)
 DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))   # Time_Slots_Schedule से बदल सकता है
 ALLOW_PARTIAL_DRAFT = os.getenv("ALLOW_PARTIAL_DRAFT", "0") == "1"
@@ -203,4 +203,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2026-12-16-P"
+VERSION = "2026-12-19-R"
