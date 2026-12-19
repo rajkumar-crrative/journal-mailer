@@ -12,7 +12,7 @@ from core import textutil
 
 def build_message(sender: str, recipients: list[str], subject: str, html: str,
                   recipients_in_to: bool = False) -> EmailMessage:
-    """सामान्य मेल: पहली TO_COUNT (10) ईमेल To में, बाकी (40) BCC में। हमारी अपनी ईमेल To/BCC में नहीं (सिर्फ़ From)।
+    """सामान्य मेल: पहली TO_COUNT (45) ईमेल To में, बाकी (5) BCC में। हमारी अपनी ईमेल To/BCC में नहीं (सिर्फ़ From)।
     टेस्ट मेल (recipients_in_to=True): आपकी निजी ईमेल सीधे To में (BCC नहीं)।"""
     sender_l = sender.strip().lower()
     recipients = [r for r in recipients if r.strip().lower() != sender_l and not config.is_own(r)]   # अपनी ईमेल कहीं नहीं
@@ -87,9 +87,9 @@ def save_draft(account, msg: EmailMessage) -> bool:
         return False
 
 
-def create_draft(account, recipients: list[str], subject: str, html: str) -> EmailMessage:
+def create_draft(account, recipients: list[str], subject: str, html: str, from_addr: str = "") -> EmailMessage:
     """सिर्फ़-ड्राफ़्ट मोड: सेव न हो तो एरर।"""
-    msg = build_message(account.email, recipients, subject, html)
+    msg = build_message(from_addr or account.email, recipients, subject, html)
     if config.DRY_RUN:
         return msg
     imap = _login(account)
