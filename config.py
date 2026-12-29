@@ -69,6 +69,16 @@ ALIAS_FROM = os.getenv("ALIAS_FROM", "1") == "1"                  # 0 = रो�
 ALIAS_ENVELOPE = os.getenv("ALIAS_ENVELOPE", "from")              # from = लिफ़ाफ़ा भी From ID का | login = लिफ़ाफ़ा लॉगिन ID का
 
 
+RESERVED_DOMAINS = frozenset({"example.com", "example.net", "example.org", "localhost", "invalid", "test", "example"})   # RFC 2606: ये डोमेन मेल नहीं ले सकते
+RESERVED_SUFFIXES = (".example", ".test", ".invalid", ".localhost", ".example.com", ".example.net", ".example.org")
+
+
+def is_reserved(email: str) -> bool:
+    """example.com जैसे 'दस्तावेज़ वाले' डोमेन (RFC 2606) — Hostinger इन पर 554 देकर पूरा बैच रोक देता था।"""
+    d = str(email or "").strip().lower().rsplit("@", 1)[-1]
+    return d in RESERVED_DOMAINS or d.endswith(RESERVED_SUFFIXES)
+
+
 def from_ids(journal: str, login: str) -> tuple:
     """इस जर्नल के लॉगिन ID के ग्रुप की सारी From IDs (न मिले तो सिर्फ़ लॉगिन ID)।"""
     ids = FROM_GROUPS.get(journal, {}).get(str(login).strip().lower())
@@ -207,4 +217,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2026-12-28-V"
+VERSION = "2026-12-29-W"
