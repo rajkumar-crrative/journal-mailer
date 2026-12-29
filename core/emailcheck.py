@@ -72,7 +72,7 @@ def classify(email: str, seen: set, pharma_check: bool, use_mx: bool = True) -> 
     key = e.lower()
     dup = key in seen
     seen.add(key)
-    if dup or not SYNTAX.match(e) or TYPO_DOMAIN.search(e) or WEIRD.search(e):
+    if dup or not SYNTAX.match(e) or TYPO_DOMAIN.search(e) or WEIRD.search(e) or config.is_reserved(e):
         return "Invalid"
     if ROLE.search(e) or SHORT_GMAIL.match(e) or BAD_PREFIX.search(e):
         return "Invalid"
