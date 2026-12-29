@@ -107,6 +107,10 @@ def slot_account(slot_idx: int, journal: str):
     return SLOT_ACCOUNTS[slot_idx % len(SLOT_ACCOUNTS)].get(journal)
 
 
+# Pending ईमेल कम पड़ें तो शीट की पहली पंक्ति से ऊपर→नीचे पहले भेजी (Status=Sent) Genuine ईमेल दोबारा उठाओ (मुफ़्त, बिना कॉल)
+RECYCLE = os.getenv("RECYCLE", "1") == "1"                         # 0 = बंद (पुराना व्यवहार: कम पड़ें तो वहीं रुको)
+RECYCLE_NOTIFY_FAIL = os.getenv("RECYCLE_NOTIFY_FAIL", "1") == "1"   # ईमेल कम/ख़त्म होने पर रन के अंत में Failed दिखाओ, ताकि GitHub आपको ईमेल/नोटिफ़िकेशन भेजे (मेल भेजना पूरा होने के बाद)
+RECYCLE_MIN_DAYS = int(os.getenv("RECYCLE_MIN_DAYS", "3"))         # जिसे इतने दिनों के भीतर भेजा हो उसे दोबारा नहीं (0 = कोई रोक नहीं)
 TO_COUNT = int(os.getenv("TO_COUNT", "45"))   # हर ड्राफ़्ट की 50 में से इतनी ईमेल To में (45), बाकी (5) BCC में
 EMAILS_PER_DRAFT = 50                 # लॉक: हमेशा 50 (BCC)
 DRAFTS_PER_SLOT = int(os.getenv("DRAFTS_PER_SLOT", 5))   # Time_Slots_Schedule से बदल सकता है
@@ -203,4 +207,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2026-12-19-R"
+VERSION = "2026-12-28-V"
