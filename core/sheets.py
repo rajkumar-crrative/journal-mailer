@@ -118,6 +118,68 @@ def pending_emails(book, journal: str, limit: int, exclude: set | None = None) -
     return out
 
 
+def _sent_age_days(sent_time: str):
+    """Sent_Time ('YYYY-MM-DD HH:MM:SS') से कितने दिन पहले। खाली/न पढ़ सके तो None (= बहुत पुरानी)।"""
+    from datetime import datetime
+    s = str(sent_time or "").strip()
+    for fmt, n in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d %H:%M", 16), ("%Y-%m-%d", 10)):
+        try:
+            then = datetime.strptime(s[:n], fmt)
+        except ValueError:
+            continue
+        return (config.now_ist_dt().replace(tzinfo=None) - then).total_seconds() / 86400
+    return None
+
+
+def recycle_emails(book, journal: str, limit: int, exclude: set | None = None) -> list[dict]:
+    """Pending कम पड़ने पर: शीट की पहली पंक्ति से ऊपर→नीचे, पहले भेजी (Status=Sent) Genuine ईमेल (अधिकतम limit)।
+    छोड़ी जाती हैं: Bounced/Invalid/Check/Sending/Failed, अपने अकाउंट, इस रन में उठी ईमेल, RECYCLE_MIN_DAYS के भीतर भेजी हुई,
+    और दूसरे जर्नल के बैच की भेजी हुई।"""
+    exclude = exclude if exclude is not None else set()
+    tab = config.EMAIL_TAB_FOR[journal]
+    out = []
+    if limit <= 0:
+        return out
+    for r in records(book, tab):
+        email = str(r.get("Email", "")).strip()
+        if not email or str(r.get("Status", "")).strip().lower() != "sent":
+            continue
+        if str(r.get(config.COL_EMAIL_CHECK, "")).strip().lower() != "genuine":
+            continue
+        if email.lower() in exclude or config.is_own(email):
+            continue
+        if tab == config.TAB_ARP_RPA and journal_of_batch(r.get("Batch_ID", "")) not in (None, journal):
+            continue
+        age = _sent_age_days(r.get("Sent_Time", ""))
+        if config.RECYCLE_MIN_DAYS > 0 and age is not None and age < config.RECYCLE_MIN_DAYS:
+            continue
+        out.append(r)
+        exclude.add(email.lower())
+        if len(out) >= limit:
+            break
+    return out
+
+
+ALERT_TAB = "Email_Alert"
+
+
+def log_alert(book, rows: list[list]) -> str:
+    """ईमेल कम/ख़त्म होने का रिकॉर्ड शीट के Email_Alert टैब में (टैब न हो तो बनता है)। विफल हो तो कारण लौटाता है, काम नहीं रुकता।"""
+    if config.DRY_RUN or not rows:
+        return ""
+    try:
+        try:
+            ws = book.worksheet(ALERT_TAB)
+        except Exception:
+            ws = book.add_worksheet(title=ALERT_TAB, rows=500, cols=8)
+            ws.append_row(["समय", "स्लॉट", "जर्नल", "नई Pending मिलीं", "पुरानी उठाईं", "चाहिए थीं", "स्थिति"], value_input_option="USER_ENTERED")
+        for r in rows:
+            ws.append_row(r, value_input_option="USER_ENTERED")
+        return ""
+    except Exception as e:
+        return f"Email_Alert टैब में लिख नहीं पाया: {str(e)[:80]}"
+
+
 def update_status(book, journal: str, rows: list[int], status: str,
                   batch_id: str = "", sent_time: str = "") -> None:
     """Status/Batch_ID/Sent_Time (B:D) एक ही API कॉल में।"""
