@@ -107,7 +107,7 @@ def pending_emails(book, journal: str, limit: int, exclude: set | None = None) -
             continue
         if str(r.get(config.COL_EMAIL_CHECK, "")).strip().lower() != "genuine":
             continue
-        if email.lower() in exclude or config.is_own(email):   # अपने अकाउंट कभी नहीं चुने जाते
+        if email.lower() in exclude or config.is_own(email) or config.is_reserved(email):   # अपने अकाउंट / example.com जैसे डोमेन कभी नहीं चुने जाते
             continue
         if tab == config.TAB_ARP_RPA and journal_of_batch(r.get("Batch_ID", "")) not in (None, journal):
             continue
@@ -146,7 +146,7 @@ def recycle_emails(book, journal: str, limit: int, exclude: set | None = None) -
             continue
         if str(r.get(config.COL_EMAIL_CHECK, "")).strip().lower() != "genuine":
             continue
-        if email.lower() in exclude or config.is_own(email):
+        if email.lower() in exclude or config.is_own(email) or config.is_reserved(email):
             continue
         if tab == config.TAB_ARP_RPA and journal_of_batch(r.get("Batch_ID", "")) not in (None, journal):
             continue
