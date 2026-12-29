@@ -199,7 +199,7 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
                 except Exception as e:                       # अनपेक्षित गलती: पंक्तियाँ "Sending" में अटकें नहीं; Check = सुरक्षित (दोहराव नहीं)
                     res = delivery.Result("unknown", note=f"अनपेक्षित गलती: {str(e)[:120]}")
                 ok_n, bad_n = _apply(book, sheets, journal, rows, emails, res, mode, batch)
-                log(f"  {journal} {batch} | लॉगिन {acc.email} | From {res.from_used or frm} | {len(emails)} BCC | {res.outcome} "
+                log(f"  {journal} {batch} | लॉगिन {acc.email} | From {res.from_used or frm} | {min(len(emails), config.TO_COUNT)} To + {max(len(emails) - config.TO_COUNT, 0)} Bcc | {res.outcome} "
                     f"(गए {ok_n}, विफल {bad_n}) {res.note}\n      विषय: {subject}\n      बॉडी: {body_peek(html)}")
                 if res.outcome == "done":
                     acc.sent += len(emails)
@@ -233,7 +233,25 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
         report.fail(journal, 0, f"{journal} थ्रेड एरर: {e}")
 
 
-def run_slot(book, a) -> None:
+def _notify_emails(report, book, slot, events) -> bool:
+    """नई ईमेल कम पड़ीं/ख़त्म हुईं तो साफ़ सूचना: रिपोर्ट के ऊपर, GitHub warning, और शीट का Email_Alert टैब।"""
+    if not events:
+        return False
+    from core import sheets as sheets_mod
+    rows = []
+    for j, new_n, old_n, want, state in events:
+        msg = f"{j}: नई Pending {new_n} मिलीं, चाहिए {want} — {state}" + (f" (पुरानी {old_n} उठाईं)" if old_n else "")
+        report.alert(msg)
+        print(f"::warning title=शीट में ईमेल कम ({j})::{msg}", flush=True)
+        rows.append([config.now_ist(), slot, j, new_n, old_n, want, state])
+    err = sheets_mod.log_alert(book, rows)
+    if err:
+        report.note(err)
+    report.alert("शीट में नई ईमेल जोड़ दें — जोड़ते ही सिस्टम फिर नई ईमेल पहले उठाएगा, पुरानी छोड़ देगा।")
+    return True
+
+
+def run_slot(book, a) -> bool:
     from core import accounts, delivery, matter, report as rep, safety, sheets, subjects
     slot = (a.slot or "").strip()
     now_hm = config.now_ist_dt().strftime("%H:%M")
@@ -266,10 +284,28 @@ def run_slot(book, a) -> None:
 
     used: set = set()                                        # एक ईमेल दो ड्राफ़्ट/जर्नल में नहीं
     jobs = []
+    events: list = []                                        # (जर्नल, नई Pending, पुरानी उठाईं, चाहिए, स्थिति)
     for j in ([a.journal] if a.journal else config.JOURNALS):
         n = plan["drafts"][j]
         pend = sheets.pending_emails(book, j, n * config.EMAILS_PER_DRAFT, used)
+        want = n * config.EMAILS_PER_DRAFT
+        new_n, old_n = len(pend), 0
+        if config.RECYCLE and len(pend) < want:              # नई ईमेल कम पड़ीं → शीट की पहली पंक्ति से पुरानी (Sent) ईमेल उठाओ
+            try:
+                again = sheets.recycle_emails(book, j, want - len(pend), used)
+            except Exception as e:
+                again = []
+                report.note(f"{j}: ♻ पुरानी ईमेल उठाने में गलती (काम जारी): {str(e)[:80]}")
+            if again:
+                old_n = len(again)
+                pend = pend + again
+                log(f"  ♻ {j}: नई Pending {len(pend) - len(again)} ही थीं — शीट के ऊपर से {len(again)} पुरानी ईमेल दोबारा उठाईं")
+                report.note(f"♻ {j}: नई Pending सिर्फ़ {len(pend) - len(again)} थीं (चाहिए {want}) — शीट की पहली पंक्ति से {len(again)} पुरानी (पहले भेजी) ईमेल दोबारा भेजी जा रही हैं। शीट में नई ईमेल जोड़ते रहें।")
         groups = safety.chunk(pend)                          # सख़्ती से 50-50
+        if len(pend) < want:
+            events.append((j, new_n, old_n, want, ("पुरानी ईमेल भी कम पड़ीं — भेजने लायक ईमेल ख़त्म" if config.RECYCLE else "ईमेल ख़त्म (RECYCLE बंद)")))
+        elif old_n:
+            events.append((j, new_n, old_n, want, "नई कम पड़ीं — पुरानी ईमेल दोबारा उठाईं"))
         extra = len(pend) % config.EMAILS_PER_DRAFT
         if extra and not config.ALLOW_PARTIAL_DRAFT:
             report.note(f"{j}: {extra} ईमेल अधूरे समूह में — Pending रखे")
@@ -290,8 +326,9 @@ def run_slot(book, a) -> None:
             log(f"[गलती] {j} की तैयारी: {traceback.format_exc()[-600:]}")      # पूरी जगह लॉग में दिखे
             report.fail(j, 0, str(e))
     if not jobs:
+        alerted = _notify_emails(report, book, slot, events)
         report.emit()
-        return
+        return alerted
 
     log(f"स्लॉट {slot} | मोड={a.mode} | जर्नल: " + ", ".join(f"{j}={len(g)} ड्राफ़्ट" for j, g, *_ in jobs))
     deadline = time.time() + config.MAX_RUN_MINUTES * 60
@@ -301,7 +338,9 @@ def run_slot(book, a) -> None:
                 for j, g, h, sl, accs in jobs]
         for f in futs:
             f.result()
+    alerted = _notify_emails(report, book, slot, events)
     report.emit()
+    return alerted
 
 
 def _version_check():
@@ -341,7 +380,9 @@ def main():
         from core import bounce
         bounce.run(book, log)
     else:
-        run_slot(book, a)
+        if run_slot(book, a) and config.RECYCLE_NOTIFY_FAIL and not config.DRY_RUN:
+            log("[सूचना] शीट में ईमेल कम/ख़त्म थीं — मेल भेजना पूरा हुआ; रन जानबूझकर Failed दिखाया जा रहा है ताकि GitHub आपको ईमेल/नोटिफ़िकेशन भेजे (बंद करने के लिए Variable RECYCLE_NOTIFY_FAIL=0)।")
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":
