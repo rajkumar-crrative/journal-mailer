@@ -20,6 +20,20 @@ THROTTLE_WORDS = ("rate", "limit", "quota", "too many", "spam", "blocked", "bloc
                   "policy", "reputation", "abuse", "5.7.", "4.7.", "temporar")
 
 
+# सर्वर का जवाब किसी एक प्राप्तकर्ता (ईमेल पते) के बारे में हो — अकाउंट के बारे में नहीं
+RECIPIENT_WORDS = ("recipient", "reserved for documentation", "rfc 2606", "rfc2606", "user unknown", "unknown user", "no such user",
+                   "no such mailbox", "mailbox unavailable", "mailbox not found", "does not exist", "invalid address",
+                   "address rejected", "bad destination", "domain not found", "domain does not", "unrouteable", "undeliverable")
+# जवाब पूरे अकाउंट के बारे में हो (Hostinger ने भेजना बंद कर दिया)
+ACCOUNT_BLOCK_WORDS = ("outbound sending is disabled", "sending is disabled", "disabled for this account", "account is suspended",
+                       "account suspended", "account has been", "sender blocked", "your account")
+
+
+def _recipient_problem(code: int, text: str) -> bool:
+    t = (text or "").lower()
+    return 500 <= code < 600 and any(w in t for w in RECIPIENT_WORDS) and not any(w in t for w in ACCOUNT_BLOCK_WORDS)
+
+
 ALIAS_WORDS = ("sender", "alias", "identity", "not owned", "does not match", "mismatch")
 
 
@@ -82,6 +96,10 @@ def _once(acc, msg: EmailMessage, recipients: list[str]) -> dict:
             text = (resp or b"").decode("utf-8", "ignore")
             if code in (250, 251):
                 ok += 1
+            elif _recipient_problem(code, text):             # इसी ईमेल पते में दिक्कत — बाकी को भेजो, इसे अलग करो
+                refused[r] = f"{code} {text}"
+            elif any(w in text.lower() for w in ACCOUNT_BLOCK_WORDS) and ok == 0:
+                raise SendError("account", f"Hostinger ने इस ID से भेजना बंद कर रखा है {code}: {text} — Hostinger Mail/hPanel में इस ID की सूचना देखें या Support से खुलवाएँ")
             elif _is_throttle(code, text) and ok == 0:
                 raise SendError("account", f"थ्रॉटल/ब्लॉक {code}: {text}")
             else:
