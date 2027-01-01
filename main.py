@@ -289,23 +289,35 @@ def _live_filter(book, sheets, journal, acc, grp, reserve, report, sent=None, st
                 except Exception:
                     pass
                 bad_doms = {e.rsplit("@", 1)[-1] for e, (why, _a) in learned.items() if _domain_fail(why)}
-                for r in grp:
-                    e = r["Email"].strip().lower()
-                    if e.rsplit("@", 1)[-1] in bad_doms and e not in bad_bounce:
-                        bad_bounce[e] = ("डोमेन bounce", acc.email)
+                if state is not None and config.DOMAIN_BOUNCE_DROP > 0:       # एक ही डोमेन से बार-बार bounce = उस डोमेन की बाक़ी सूची भी गंदी
+                    cnt = state.setdefault("dom_cnt", {})
+                    for e in learned:
+                        d = e.rsplit("@", 1)[-1]
+                        cnt[d] = cnt.get(d, 0) + 1
+                        from core import guard as _g
+                        tot = cnt[d] + sum(1 for x in sent if x.rsplit("@", 1)[-1] == d)
+                        if cnt[d] >= config.DOMAIN_BOUNCE_DROP and cnt[d] / max(tot, 1) >= 0.3 and d not in _g.BIG_FREE:
+                            bad_doms.add(d)
+                if state is not None:
+                    state.setdefault("dom_bad", set()).update(bad_doms)
                 report.note(f"🛡 {journal}: इसी रन में भेजी {len(learned)} ईमेल bounce हुईं — Bounced मार्क"
                             + (f", डोमेन {', '.join(sorted(bad_doms))} की आगे की ईमेल हटाईं" if bad_doms else ""))
         except Exception:
             pass
+    if state and state.get("dom_bad"):                      # इस रन में जो डोमेन गंदे निकले, उनकी आगे की ईमेल हर ड्राफ़्ट में हटाओ
+        for r in grp:
+            e = r["Email"].strip().lower()
+            if e.rsplit("@", 1)[-1] in state["dom_bad"] and e not in bad_bounce:
+                bad_bounce[e] = ("डोमेन में बार-बार bounce", acc.email)
     if not bad_inv and not bad_bounce:
         return grp
-    keep, drop_inv, drop_b = [], [], []
+    keep, drop_inv, drop_b, drop_dom = [], [], [], []
     for r in grp:
         e = r["Email"].strip()
         if e in bad_inv:
             drop_inv.append(r)
         elif e.lower() in bad_bounce:
-            drop_b.append(r)
+            (drop_dom if str(bad_bounce[e.lower()][0]).startswith("डोमेन") else drop_b).append(r)   # डोमेन की वजह से छोड़ी ईमेल खुद bounce नहीं हुईं: सिर्फ़ इस रन में छोड़ो, शीट में Bounced मार्क नहीं
         else:
             keep.append(r)
     try:
@@ -329,8 +341,8 @@ def _live_filter(book, sheets, journal, acc, grp, reserve, report, sent=None, st
             pass
         keep.append(r); need -= 1; added += 1
     eg = "; ".join([f"{r['Email']} (गलत रूप/डोमेन)" for r in drop_inv[:2]] + [f"{r['Email']} (bounce)" for r in drop_b[:2]])
-    log(f"  🛡 {journal}: भेजने से ठीक पहले {len(drop_inv) + len(drop_b)} ईमेल हटाईं ({eg}); reserve से {added} बदलीं; ड्राफ़्ट अब {len(keep)} ईमेल का")
-    report.note(f"🛡 {journal}: भेजने से ठीक पहले {len(drop_inv)} गलत (Invalid) + {len(drop_b)} bounce वाली ईमेल हटाईं, reserve से {added} बदलीं — जैसे {eg}"
+    log(f"  🛡 {journal}: भेजने से ठीक पहले {len(drop_inv) + len(drop_b) + len(drop_dom)} ईमेल हटाईं ({eg}); reserve से {added} बदलीं; ड्राफ़्ट अब {len(keep)} ईमेल का")
+    report.note(f"🛡 {journal}: भेजने से ठीक पहले {len(drop_inv)} गलत (Invalid) + {len(drop_b)} bounce वाली + {len(drop_dom)} गंदे डोमेन की (इस रन में छोड़ी, Pending रहेंगी) ईमेल हटाईं, reserve से {added} बदलीं — जैसे {eg}"
                 + ("" if len(keep) == len(grp) else f" | ⚠ ड्राफ़्ट {len(keep)}/{len(grp)} ईमेल का रहा"))
     return keep
 
