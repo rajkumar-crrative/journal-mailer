@@ -16,6 +16,7 @@ class Report:
         self.froms = defaultdict(lambda: defaultdict(int))    # जर्नल → {From ID: गए ईमेल}
         self.fdrafts = defaultdict(lambda: defaultdict(int))  # जर्नल → {From ID: ड्राफ़्ट संख्या}
         self.groups: dict[str, tuple] = {}                # जर्नल → (स्लॉट, लॉगिन/मुख्य ID, ग्रुप की From IDs)
+        self.progress: dict[str, tuple] = {}              # जर्नल → (पहले हो चुके ड्राफ़्ट, इस स्लॉट के कुल ड्राफ़्ट)
         self.nocopy = defaultdict(int)                    # जर्नल → Sent में कॉपी न बनने वाले ड्राफ़्ट
         self._lock = threading.Lock()
 
@@ -51,8 +52,15 @@ class Report:
         lines = []
         if self.dry:
             lines += ["## ⚠️ DRY-RUN — इस रन में कोई मेल नहीं गया, शीट में कुछ नहीं लिखा", "(नीचे की गिनती नकली है। असली भेजने के लिए workflow में dry_run=0 रखें)", ""]
+        if self.progress:
+            lines += ["### स्लॉट प्रगति (आज इस स्लॉट के ड्राफ़्ट)", "| जर्नल | पहले हो चुके | इस रन में गए | कुल / ज़रूरी | स्थिति |", "|---|---|---|---|---|"]
+            for j in sorted(self.progress):
+                before, plan = self.progress[j]
+                now = self.stats[j]["drafts"]
+                lines.append(f"| {j} | {before} | {now} | {before + now} / {plan} | {'✅ पूरा' if before + now >= plan else '⚠ अधूरा'} |")
+            lines.append("")
         if self.alerts:
-            lines += ["## 🔔 सूचना — शीट में ईमेल कम/ख़त्म"] + [f"- {a}" for a in self.alerts] + [""]
+            lines += ["## 🔔 सूचना"] + [f"- {a}" for a in self.alerts] + [""]
         lines += [f"## रिपोर्ट — मोड={self.mode}, स्लॉट={self.slot}, महीना={self.month}",
                  "| जर्नल | तय ID | असल में गए (ID: ईमेल) | सफल | विफल | ड्राफ़्ट |", "|---|---|---|---|---|---|"]
         for j in sorted(set(self.stats) | set(self.planned)):
