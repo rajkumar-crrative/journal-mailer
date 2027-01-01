@@ -148,7 +148,7 @@ def _apply(book, sheets, journal, rows, emails, res, mode, batch):
 
 
 def journal_worker(journal, groups, mode, slot, month, report, deadline, html, subj_list, accs,
-                   book_factory, sheets, safety, delivery, accounts, slot_idx=None) -> None:
+                   book_factory, sheets, safety, delivery, accounts, slot_idx=None, reserve=None, first_no=1) -> None:
     """एक जर्नल के सारे ड्राफ़्ट एक-एक करके, 2-4 मिनट के अंतर पर। बाक़ी जर्नल साथ-साथ अपने थ्रेड में।"""
     try:
         book = book_factory()
@@ -158,7 +158,7 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
         strict = bool(want) and config.STRICT_SLOT_ACCOUNT
         primary = next((i for i, x in enumerate(accs) if want and x.email.lower() == want.lower()), None)
         if primary is None:
-            if strict:
+            if strict and not config.SUSPEND_FALLBACK:
                 msg = f"तय ID {want} Hostinger_Accounts में Active नहीं मिली — दूसरी ID से नहीं भेजा, जर्नल रोका"
                 log(f"  [रुका] {journal}: स्लॉट {slot}: {msg}")
                 report.fail(journal, 0, msg)
@@ -168,23 +168,47 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
         report.planned[journal] = accs[primary].email
         log(f"  {journal}: स्लॉट {slot} (क्रम {slot_idx + 1}) की तय ID = {accs[primary].email}"
             f"{' — सिर्फ़ यही, दूसरी ID कभी नहीं' if strict else ' (सारे ड्राफ़्ट इसी से)'}")
+        if mode == "send":                                   # Hostinger की "suspended" सूचना हो तो उस ID से कोशिश ही नहीं (हालत बिगड़ती है)
+            from core import guard
+            susp = guard.suspension(accs[primary])
+            if susp:
+                msg = f"{accs[primary].email}: {susp}"
+                log(f"  [रुका] {journal}: {msg}")
+                report.fail(journal, 0, msg)
+                report.alert(f"{journal}: {accs[primary].email} Hostinger ने सस्पेंड किया — भेजना रोका। Hostinger में चालू करवाएँ।")
+                if strict and not config.SUSPEND_FALLBACK:
+                    return
+                accs[primary].disabled, accs[primary].note = True, susp
+                log(f"  ↪ {journal}: SUSPEND_FALLBACK=1 — इसी जर्नल की अगली Active ID से भेजेंगे")
         subj = itertools.cycle(subj_list)
         # रोज़ नया subject: दिन के हिसाब से शुरुआत (दिन×20 + स्लॉट×5), इसलिए आज के 20 subject कल दोहराते नहीं
         offset = (config.now_ist_dt().toordinal() * 20 + slot_idx * len(groups)) % len(subj_list)
         for _ in range(offset):
             next(subj)
         hhmm = slot.replace(":", "")
-        for n, grp in enumerate(groups, start=1):
+        sent_set, bstate = set(), {"bounced": 0}
+        for pos, grp in enumerate(groups):
+            n = first_no + pos                               # आज इसी स्लॉट के पहले ड्राफ़्ट हो चुके हों तो नंबर आगे से (Batch_ID/From रोटेशन जारी)
             if time.time() > deadline:
                 report.note(f"{journal}: समय-सीमा पूरी — बाक़ी ड्राफ़्ट Pending रखे")
                 return
+            if mode == "send" and config.LIVE_CHECK:         # ड्राफ़्ट बनाने/भेजने से ठीक पहले आख़िरी जाँच: गलत/bounce वाली ईमेल हटाओ, सुरक्षित सूची से बदलो
+                grp = _live_filter(book, sheets, journal, accs[primary], grp, reserve if reserve is not None else [], report, sent_set, bstate)
+                if config.BOUNCE_STOP_RATE > 0 and len(sent_set) + bstate["bounced"] >= 50 and \
+                        bstate["bounced"] / (len(sent_set) + bstate["bounced"]) > config.BOUNCE_STOP_RATE:
+                    report.note(f"🛑 {journal}: भेजी {len(sent_set) + bstate['bounced']} में से {bstate['bounced']} bounce — ID बचाने के लिए जर्नल रोका")
+                    report.alert(f"{journal}: bounce दर ज़्यादा — स्लॉट रोका, सूची की ईमेल जाँचें")
+                    return
+                if not grp:
+                    report.note(f"{journal}: ड्राफ़्ट {n} की सारी ईमेल जाँच में गलत निकलीं — छोड़ा")
+                    continue
             emails = [r["Email"].strip() for r in grp]
             rows = [r["_row"] for r in grp]
             batch = f"BATCH_{journal}_{hhmm}_{n:02d}"
             subject = next(subj)
             placed = False
             rot.i = primary                                  # हर ड्राफ़्ट उसी अकाउंट से; बंद हो तभी अगला
-            for _ in range(1 if strict else len(accs)):      # सख़्त: सिर्फ़ तय ID; वरना बंद होने पर अगले से
+            for _ in range(1 if (strict and not config.SUSPEND_FALLBACK) else len(accs)):   # सख़्त: सिर्फ़ तय ID; वरना बंद होने पर इसी जर्नल की अगली ID
                 acc = rot.next()
                 if acc is None:
                     break
@@ -203,6 +227,7 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
                     f"(गए {ok_n}, विफल {bad_n}) {res.note}\n      विषय: {subject}\n      बॉडी: {body_peek(html)}")
                 if res.outcome == "done":
                     acc.sent += len(emails)
+                    sent_set.update(e.lower() for e in emails[:len(emails) - bad_n] if e)
                     report.ok(journal, ok_n, draft=True, acct=acc.email, frm=res.from_used or frm)
                     if "ठुकराई" in (res.note or "") and "alias" in (res.note or ""):
                         report.note(f"{journal}: {batch} — {res.note[:160]}")
@@ -213,6 +238,10 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
                     if bad_n / max(len(emails), 1) > config.MAX_REFUSED_RATIO:     # सिर्फ़ चेतावनी: काम नहीं रुकता
                         report.note(f"{journal}: {batch} में {bad_n}/{len(emails)} ईमेल ठुकराईं (Failed मार्क — आगे नहीं भेजी जाएँगी)")
                     placed = True
+                    if config.REFUSED_STOP > 0 and bad_n >= config.REFUSED_STOP:       # सूची गंदी: और भेजने से ID की साख गिरेगी
+                        report.note(f"🛑 {journal}: {batch} में {bad_n} ईमेल ठुकराईं (सीमा {config.REFUSED_STOP}) — ID बचाने के लिए इस स्लॉट में जर्नल रोका")
+                        log(f"  [रुका] {journal}: {bad_n} ठुकराई ≥ {config.REFUSED_STOP}")
+                        return
                     break
                 report.fail(journal, bad_n, f"{batch} [{acc.email}] {res.outcome}: {res.note}")
                 if res.outcome == "revert" and res.disable_account:
@@ -223,14 +252,150 @@ def journal_worker(journal, groups, mode, slot, month, report, deadline, html, s
                 break
             if not placed:
                 why = (f"तय ID {accs[primary].email} से नहीं जा सका ({accs[primary].note or 'विफल'}) — दूसरी ID से नहीं भेजा, जर्नल रोका"
-                       if strict else "सारे अकाउंट बंद — जर्नल रोका")
+                       if (strict and not config.SUSPEND_FALLBACK) else "सारे अकाउंट बंद — जर्नल रोका")
                 log(f"  [रुका] {journal}: {why}")
                 report.note(f"{journal}: {why}; ईमेल Pending हैं")
                 return
-            if n < len(groups):
+            if pos < len(groups) - 1:
                 safety.pause("batch")                        # अगले ड्राफ़्ट से पहले 2-4 मिनट
     except Exception as e:
         report.fail(journal, 0, f"{journal} थ्रेड एरर: {e}")
+
+
+def _live_filter(book, sheets, journal, acc, grp, reserve, report, sent=None, state=None) -> list:
+    """एक ड्राफ़्ट की ईमेल भेजने से ठीक पहले: (1) फिर से preflight (2) भेजने वाली ID के Inbox के ताज़ा bounce से मिलान।
+    गलत वाली हटती हैं (Invalid / Bounced मार्क), उनकी जगह reserve की साफ़ ईमेल आती हैं। जाँच खुद विफल हो तो ड्राफ़्ट जैसा है वैसा।"""
+    from core import bounce, guard
+    emails = [r["Email"].strip() for r in grp]
+    bad_inv, bad_bounce = {}, {}
+    try:
+        bad_inv = guard.preflight(emails)
+    except Exception:
+        pass
+    if config.LIVE_BOUNCE_CHECK:
+        try:
+            watch = {e.lower() for e in emails} | set(sent or ())
+            got = bounce.collect([acc], watch, days=config.LIVE_BOUNCE_DAYS, log=lambda *a, **k: None)
+            mine = {x.lower() for x in emails}
+            bad_bounce = {e: v for e, v in got.items() if e in mine}
+            learned = {e: v for e, v in got.items() if e in (sent or ()) and e not in mine}
+            if learned:                                       # इसी रन में भेजी ईमेल bounce हुईं: एक बार भी हुई तो Bounced मार्क + उसी डोमेन की आगे की ईमेल हटाओ
+                if state is not None:
+                    state["bounced"] = state.get("bounced", 0) + len(learned)
+                    sent.difference_update(learned)
+                try:
+                    bounce.mark(book, learned, lambda *a, **k: None)
+                except Exception:
+                    pass
+                bad_doms = {e.rsplit("@", 1)[-1] for e, (why, _a) in learned.items() if _domain_fail(why)}
+                for r in grp:
+                    e = r["Email"].strip().lower()
+                    if e.rsplit("@", 1)[-1] in bad_doms and e not in bad_bounce:
+                        bad_bounce[e] = ("डोमेन bounce", acc.email)
+                report.note(f"🛡 {journal}: इसी रन में भेजी {len(learned)} ईमेल bounce हुईं — Bounced मार्क"
+                            + (f", डोमेन {', '.join(sorted(bad_doms))} की आगे की ईमेल हटाईं" if bad_doms else ""))
+        except Exception:
+            pass
+    if not bad_inv and not bad_bounce:
+        return grp
+    keep, drop_inv, drop_b = [], [], []
+    for r in grp:
+        e = r["Email"].strip()
+        if e in bad_inv:
+            drop_inv.append(r)
+        elif e.lower() in bad_bounce:
+            drop_b.append(r)
+        else:
+            keep.append(r)
+    try:
+        if drop_inv:
+            sheets.mark_invalid(book, journal, [r["_row"] for r in drop_inv])
+        if drop_b:
+            bounce.mark(book, {r["Email"].strip().lower(): bad_bounce[r["Email"].strip().lower()] for r in drop_b}, lambda *a, **k: None)
+    except Exception as e:
+        report.note(f"{journal}: गलत ईमेल शीट में मार्क नहीं हो पाईं ({str(e)[:60]}) — फिर भी भेजी नहीं जाएँगी")
+    need, added = len(grp) - len(keep), 0
+    while need > 0 and reserve:
+        r = reserve.pop(0)
+        try:
+            if guard.preflight([r["Email"]]):
+                try:
+                    sheets.mark_invalid(book, journal, [r["_row"]])
+                except Exception:
+                    pass
+                continue
+        except Exception:
+            pass
+        keep.append(r); need -= 1; added += 1
+    eg = "; ".join([f"{r['Email']} (गलत रूप/डोमेन)" for r in drop_inv[:2]] + [f"{r['Email']} (bounce)" for r in drop_b[:2]])
+    log(f"  🛡 {journal}: भेजने से ठीक पहले {len(drop_inv) + len(drop_b)} ईमेल हटाईं ({eg}); reserve से {added} बदलीं; ड्राफ़्ट अब {len(keep)} ईमेल का")
+    report.note(f"🛡 {journal}: भेजने से ठीक पहले {len(drop_inv)} गलत (Invalid) + {len(drop_b)} bounce वाली ईमेल हटाईं, reserve से {added} बदलीं — जैसे {eg}"
+                + ("" if len(keep) == len(grp) else f" | ⚠ ड्राफ़्ट {len(keep)}/{len(grp)} ईमेल का रहा"))
+    return keep
+
+
+def _domain_fail(why) -> bool:
+    w = str(why).lower()
+    return any(k in w for k in ("domain", "host not found", "no mx", "unrouteable", "5.1.2", "dns", "not found"))
+
+
+_RISKY: dict = {}
+
+
+def _pick_verified(book, sheets, j, want, used, report) -> list:
+    """नई (Pending) ईमेल उठाओ, भेजने से पहले जाँचो; गलत वाली Invalid मार्क करके उनकी जगह नई उठाओ (अधिकतम PREFLIGHT_ROUNDS बार)।"""
+    if not config.PREFLIGHT:
+        return sheets.pending_emails(book, j, want, used)
+    from core import guard
+    out, dropped = [], {}
+    risky = set()
+    try:
+        tab = config.EMAIL_TAB_FOR[j]
+        if tab not in _RISKY:
+            _RISKY[tab] = guard.risky_domains(sheets.records(book, tab))
+        risky = _RISKY[tab]
+    except Exception:
+        pass
+    for _ in range(max(config.PREFLIGHT_ROUNDS, 1)):
+        need = want - len(out)
+        if need <= 0:
+            break
+        cand = sheets.pending_emails(book, j, need, used)
+        if not cand:
+            break
+        try:
+            bad = guard.preflight([r["Email"] for r in cand])
+        except Exception:
+            bad = {}
+        for r in cand:
+            d = r["Email"].strip().lower().rsplit("@", 1)[-1]
+            if r["Email"] not in bad and d in risky:
+                bad[r["Email"]] = f"डोमेन {d} पर पहले ज़्यादातर bounce"
+        badrows = [r["_row"] for r in cand if r["Email"] in bad]
+        if badrows:
+            try:
+                sheets.mark_invalid(book, j, badrows)
+            except Exception as e:
+                report.note(f"{j}: Invalid मार्क नहीं हो पाईं ({str(e)[:60]}) — फिर भी भेजी नहीं जाएँगी")
+            for r in cand:
+                if r["Email"] in bad:
+                    dropped[r["Email"]] = bad[r["Email"]]
+        out += [r for r in cand if r["Email"] not in bad]
+    if dropped:
+        eg = "; ".join(f"{e} ({w})" for e, w in list(dropped.items())[:3])
+        log(f"  🛡 {j}: भेजने से पहले की जाँच में {len(dropped)} ईमेल गलत मिलीं → Invalid, नई उठाईं। उदाहरण: {eg}")
+        report.note(f"🛡 {j}: भेजने से पहले की जाँच में {len(dropped)} ईमेल गलत मिलीं (Email_Check=Invalid), उनकी जगह नई ली गईं — जैसे {eg}")
+    return out
+
+
+def _progress_alert(report) -> bool:
+    """स्लॉट के सारे ड्राफ़्ट पूरे न हुए हों तो साफ़ चेतावनी (और GitHub warning)। लौटाता है: कोई अधूरा है?"""
+    short = [(j, b + report.stats[j]["drafts"], p) for j, (b, p) in report.progress.items() if b + report.stats[j]["drafts"] < p]
+    for j, got, plan in short:
+        msg = f"{j}: स्लॉट {report.slot} में {got}/{plan} ड्राफ़्ट ही हुए — बाक़ी Pending हैं; कारण ऊपर की सूचनाओं/नोट्स में। अगली (catch-up) रन बचे हुए भेज देगी।"
+        report.alert(msg)
+        print(f"::warning title=स्लॉट अधूरा ({j})::{msg}", flush=True)
+    return bool(short)
 
 
 def _notify_emails(report, book, slot, events) -> bool:
@@ -286,9 +451,22 @@ def run_slot(book, a) -> bool:
     jobs = []
     events: list = []                                        # (जर्नल, नई Pending, पुरानी उठाईं, चाहिए, स्थिति)
     for j in ([a.journal] if a.journal else config.JOURNALS):
-        n = plan["drafts"][j]
-        pend = sheets.pending_emails(book, j, n * config.EMAILS_PER_DRAFT, used)
+        plan_n = plan["drafts"][j]
+        done_n, max_no = 0, 0
+        try:
+            done_n, max_no = sheets.done_drafts(book, j, slot)
+        except Exception as e:
+            report.note(f"{j}: आज के हो चुके ड्राफ़्ट गिन नहीं पाया ({str(e)[:60]}) — पूरे {plan_n} मान रहा हूँ")
+        report.progress[j] = (done_n, plan_n)
+        n = plan_n - done_n                                  # बचे हुए ड्राफ़्ट (पूरा स्लॉट हो चुका हो तो 0 — दोबारा नहीं भेजता)
+        if n <= 0:
+            log(f"  ✅ {j}: स्लॉट {slot} के सारे {plan_n} ड्राफ़्ट आज पहले ही हो चुके — कुछ नहीं भेजा")
+            continue
+        if done_n:
+            log(f"  ↻ {j}: स्लॉट {slot} के {done_n}/{plan_n} ड्राफ़्ट आज हो चुके — बचे {n} अब भेज रहा हूँ (ड्राफ़्ट-नंबर {max_no + 1} से)")
         want = n * config.EMAILS_PER_DRAFT
+        pend = _pick_verified(book, sheets, j, want + (config.RESERVE_N if config.LIVE_CHECK else 0), used, report)
+        reserve, pend = pend[want:], pend[:want]             # आख़िरी RESERVE_N = बदलने के लिए सुरक्षित (शीट में Pending ही रहती हैं)
         new_n, old_n = len(pend), 0
         if config.RECYCLE and len(pend) < want:              # नई ईमेल कम पड़ीं → शीट की पहली पंक्ति से पुरानी (Sent) ईमेल उठाओ
             try:
@@ -296,6 +474,13 @@ def run_slot(book, a) -> bool:
             except Exception as e:
                 again = []
                 report.note(f"{j}: ♻ पुरानी ईमेल उठाने में गलती (काम जारी): {str(e)[:80]}")
+            if again and config.PREFLIGHT:
+                try:
+                    from core import guard
+                    bad_again = guard.preflight([r["Email"] for r in again])
+                    again = [r for r in again if r["Email"] not in bad_again]
+                except Exception:
+                    pass
             if again:
                 old_n = len(again)
                 pend = pend + again
@@ -320,13 +505,14 @@ def run_slot(book, a) -> bool:
                 raise RuntimeError(f"{j} matter खराब: {bp} (Matter_Setup जाँचो)")
             for w in safety.matter_warnings(html):
                 report.note(f"{j} matter चेतावनी: {w}")
-            jobs.append((j, groups, html, subjects.load(book, j, month), accounts.load(book, j)))
+            jobs.append((j, groups, html, subjects.load(book, j, month), accounts.load(book, j), reserve, max_no + 1))
         except Exception as e:
             import traceback
             log(f"[गलती] {j} की तैयारी: {traceback.format_exc()[-600:]}")      # पूरी जगह लॉग में दिखे
             report.fail(j, 0, str(e))
     if not jobs:
         alerted = _notify_emails(report, book, slot, events)
+        alerted = _progress_alert(report) or alerted
         report.emit()
         return alerted
 
@@ -334,13 +520,68 @@ def run_slot(book, a) -> bool:
     deadline = time.time() + config.MAX_RUN_MINUTES * 60
     with ThreadPoolExecutor(max_workers=len(jobs)) as ex:    # तीनों जर्नल एक साथ (अलग अकाउंट, अलग थ्रेड)
         futs = [ex.submit(journal_worker, j, g, a.mode, slot, month, report, deadline, h, sl, accs,
-                          sheets.open_book, sheets, safety, delivery, accounts, slot_idx)
-                for j, g, h, sl, accs in jobs]
+                          sheets.open_book, sheets, safety, delivery, accounts, slot_idx, rsv, first)
+                for j, g, h, sl, accs, rsv, first in jobs]
         for f in futs:
             f.result()
+    if a.mode == "send" and config.MANUAL_DRAFTS > 0 and not config.DRY_RUN:
+        _manual_drafts(book, slot, slot_idx, month, jobs, plan, used, report)
     alerted = _notify_emails(report, book, slot, events)
+    alerted = _progress_alert(report) or alerted
     report.emit()
     return alerted
+
+
+def _manual_drafts(book, slot, slot_idx, month, jobs, plan, used, report) -> None:
+    """स्लॉट के सारे ड्राफ़्ट पूरे होने के बाद: हर जर्नल के MANUAL_DRAFTS EXTRA ड्राफ़्ट सिर्फ़ बनाओ (भेजो नहीं) — आप हाथ से भेजेंगे।
+    उसी तय ID के Drafts में, वही जाँची हुई ईमेल/matter/subject। Batch_ID = MANUAL_… (स्लॉट की गिनती में नहीं जुड़ते); उसी स्लॉट में दोबारा नहीं बनते।"""
+    from core import accounts, delivery, draft_imap, matter, safety, sheets, subjects
+    hhmm = slot.replace(":", "")
+    for j, groups, html, subj_list, accs, *_ in jobs:
+        try:
+            done_n, _mx = sheets.done_drafts(book, j, slot)
+            if done_n < plan["drafts"][j]:
+                report.note(f"✋ {j}: स्लॉट के ड्राफ़्ट पूरे नहीं हुए ({done_n}/{plan['drafts'][j]}) — हाथ वाले {config.MANUAL_DRAFTS} ड्राफ़्ट नहीं बने")
+                continue
+            have, mx = sheets.done_drafts(book, j, slot, kind="MANUAL")
+            n = config.MANUAL_DRAFTS - have
+            if n <= 0:
+                log(f"  ✋ {j}: हाथ वाले {have} ड्राफ़्ट आज इस स्लॉट के बन चुके")
+                continue
+            want_id = config.slot_account(slot_idx, j)
+            acc = next((x for x in accs if want_id and x.email.lower() == want_id.lower() and not x.disabled), None)
+            if acc is None:
+                report.note(f"✋ {j}: तय ID ({want_id}) नहीं मिली — हाथ वाले ड्राफ़्ट नहीं बने")
+                continue
+            pend = _pick_verified(book, sheets, j, n * config.EMAILS_PER_DRAFT, used, report)
+            grps = safety.chunk(pend)
+            if not grps:
+                report.note(f"✋ {j}: हाथ वाले ड्राफ़्ट के लिए पूरी 50 नई ईमेल नहीं मिलीं — नहीं बने")
+                continue
+            base = (config.now_ist_dt().toordinal() * 20 + slot_idx * 5 + 100) % len(subj_list)
+            made = 0
+            for i, grp in enumerate(grps):
+                no = mx + 1 + i
+                emails = [r["Email"].strip() for r in grp]
+                rows = [r["_row"] for r in grp]
+                batch = f"MANUAL_{j}_{hhmm}_{no:02d}"
+                sheets.update_status(book, j, rows, config.ST_SENDING, batch, config.now_ist())
+                frm = config.from_for_draft(j, acc.email, i)
+                try:
+                    res = delivery.deliver(acc, emails, subj_list[(base + i) % len(subj_list)], html, "draft", from_addr=frm)
+                except Exception as e:
+                    res = delivery.Result("unknown", note=f"अनपेक्षित गलती: {str(e)[:100]}")
+                ok_n, bad_n = _apply(book, sheets, j, rows, emails, res, "draft", batch)
+                log(f"  ✋ {j} {batch} | {acc.email} | From {res.from_used or frm} | सिर्फ़ ड्राफ़्ट | {res.outcome} ({ok_n} ईमेल) {res.note}")
+                if res.outcome == "done":
+                    made += 1
+                else:
+                    report.note(f"✋ {j}: हाथ वाला ड्राफ़्ट {no} नहीं बना ({res.outcome}: {res.note[:80]})")
+                    break
+            if made:
+                report.note(f"✋ {j}: {acc.email} के Drafts में {made} हाथ से भेजने वाले ड्राफ़्ट तैयार (50-50 ईमेल, भेजे नहीं गए)")
+        except Exception as e:
+            report.note(f"✋ {j}: हाथ वाले ड्राफ़्ट में गलती ({str(e)[:80]}) — मुख्य काम पर असर नहीं")
 
 
 def _version_check():
