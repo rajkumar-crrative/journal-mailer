@@ -118,6 +118,22 @@ def slot_account(slot_idx: int, journal: str):
 
 
 # Pending ईमेल कम पड़ें तो शीट की पहली पंक्ति से ऊपर→नीचे पहले भेजी (Status=Sent) Genuine ईमेल दोबारा उठाओ (मुफ़्त, बिना कॉल)
+# 🛡 सुरक्षा-रक्षक (core/guard.py): भेजने से पहले जाँच, ताकि bounce कम हों और Hostinger ID सस्पेंड न हो
+PREFLIGHT = os.getenv("PREFLIGHT", "1") == "1"                      # हर ईमेल भेजने से पहले जाँचो (0 = बंद)
+PREFLIGHT_MX = os.getenv("PREFLIGHT_MX", "1") == "1"                # डोमेन का MX/A रिकॉर्ड भी जाँचो
+PREFLIGHT_ROUNDS = int(os.getenv("PREFLIGHT_ROUNDS", "4"))          # गलत ईमेल हटने पर नई उठाने की कोशिशें
+BOUNCE_DOMAIN_MIN = int(os.getenv("BOUNCE_DOMAIN_MIN", "5"))        # डोमेन पर कम से कम इतने bounce…
+BOUNCE_DOMAIN_RATIO = float(os.getenv("BOUNCE_DOMAIN_RATIO", "0.6"))  # …और bounce/(bounce+sent) इससे ज़्यादा → उस डोमेन पर मेल नहीं
+SUSPEND_CHECK = os.getenv("SUSPEND_CHECK", "1") == "1"              # Inbox में "suspended" सूचना देखो
+SUSPEND_SKIP_HOURS = int(os.getenv("SUSPEND_SKIP_HOURS", "24"))     # सूचना के इतने घंटे तक उस ID से भेजना बंद (0 = जाँच बंद)
+SUSPEND_FALLBACK = os.getenv("SUSPEND_FALLBACK", "0") == "1"        # 1 = तय ID सस्पेंड/बंद हो तो उसी जर्नल की अगली Active ID से भेजो (स्लॉट खाली न जाए); 0 = सख़्त: दूसरी ID कभी नहीं
+LIVE_CHECK = os.getenv("LIVE_CHECK", "1") == "1"                    # हर ड्राफ़्ट बनने/भेजने से ठीक पहले उसकी ईमेल फिर जाँचो (0 = बंद)
+LIVE_BOUNCE_CHECK = os.getenv("LIVE_BOUNCE_CHECK", "1") == "1"      # …और भेजने वाली ID के Inbox में ताज़ा bounce से मिलाओ
+LIVE_BOUNCE_DAYS = int(os.getenv("LIVE_BOUNCE_DAYS", "2"))          # Inbox के कितने दिन के bounce देखें
+BOUNCE_STOP_RATE = float(os.getenv("BOUNCE_STOP_RATE", "0.2"))          # इसी रन में भेजी ईमेल में इतने से ज़्यादा bounce (50+ के बाद) तो जर्नल रोको (0 = बंद)
+MANUAL_DRAFTS = int(os.getenv("MANUAL_DRAFTS", "5"))                # हर स्लॉट पूरा होने के बाद हर जर्नल के इतने EXTRA ड्राफ़्ट (सिर्फ़ बनते हैं, भेजे नहीं जाते — आप हाथ से भेजें); 0 = बंद
+RESERVE_N = int(os.getenv("RESERVE_N", "20"))                       # गलत ईमेल हटने पर बदलने के लिए अतिरिक्त साफ़ ईमेल (Pending ही रहती हैं)
+REFUSED_STOP = int(os.getenv("REFUSED_STOP", "10"))                 # एक ड्राफ़्ट में इतनी ईमेल ठुकराई गईं तो उस जर्नल का स्लॉट रोको
 RECYCLE = os.getenv("RECYCLE", "1") == "1"                         # 0 = बंद (पुराना व्यवहार: कम पड़ें तो वहीं रुको)
 RECYCLE_NOTIFY_FAIL = os.getenv("RECYCLE_NOTIFY_FAIL", "1") == "1"   # ईमेल कम/ख़त्म होने पर रन के अंत में Failed दिखाओ, ताकि GitHub आपको ईमेल/नोटिफ़िकेशन भेजे (मेल भेजना पूरा होने के बाद)
 RECYCLE_MIN_DAYS = int(os.getenv("RECYCLE_MIN_DAYS", "3"))         # जिसे इतने दिनों के भीतर भेजा हो उसे दोबारा नहीं (0 = कोई रोक नहीं)
@@ -217,4 +233,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2026-12-29-W"
+VERSION = "2027-01-01-AB"
