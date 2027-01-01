@@ -8,6 +8,7 @@
 """
 import argparse
 import itertools
+from datetime import timedelta
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -96,7 +97,7 @@ def run_test_check(book) -> None:
     for j in config.JOURNALS:
         try:
             html = matter.load(book, j, month)[0]
-            if (bad := safety.matter_problems(html, j)):
+            if (bad := safety.matter_problems(html, j, month)):
                 raise RuntimeError(f"matter अस्वीकृत: {bad}")
             html_of[j] = html
         except Exception as e:
@@ -392,7 +393,7 @@ def _progress_alert(report) -> bool:
     """स्लॉट के सारे ड्राफ़्ट पूरे न हुए हों तो साफ़ चेतावनी (और GitHub warning)। लौटाता है: कोई अधूरा है?"""
     short = [(j, b + report.stats[j]["drafts"], p) for j, (b, p) in report.progress.items() if b + report.stats[j]["drafts"] < p]
     for j, got, plan in short:
-        msg = f"{j}: स्लॉट {report.slot} में {got}/{plan} ड्राफ़्ट ही हुए — बाक़ी Pending हैं; कारण ऊपर की सूचनाओं/नोट्स में। अगली (catch-up) रन बचे हुए भेज देगी।"
+        msg = f"{j}: स्लॉट {report.slot} में {got}/{plan} ड्राफ़्ट ही हुए — बाक़ी Pending हैं; कारण ऊपर की सूचनाओं/नोट्स में। बचे हुए भेजने के लिए Actions में यही slot={report.slot} दोबारा चलाएँ (जो हो चुके वे दोहराएँगे नहीं)।"
         report.alert(msg)
         print(f"::warning title=स्लॉट अधूरा ({j})::{msg}", flush=True)
     return bool(short)
@@ -442,12 +443,13 @@ def run_slot(book, a) -> bool:
             bounce.run(book, log)
         except Exception as e:
             log(f"बाउंस-सफ़ाई छोड़ी (काम जारी): {str(e)[:100]}")
+    used: set = set()                                        # एक ईमेल दो ड्राफ़्ट/जर्नल में नहीं
     plan = sheets.slot_plan(book, slot, slot_idx)
     if not plan["active"]:
-        log(f"स्लॉट {slot} Time_Slots_Schedule में Active नहीं — कुछ नहीं किया।")
+        log(f"स्लॉट {slot} Time_Slots_Schedule में Active नहीं — मुख्य भेजना नहीं किया।")
+        _manual_step(book, a, slot, slot_idx, month, used, report)
         return
 
-    used: set = set()                                        # एक ईमेल दो ड्राफ़्ट/जर्नल में नहीं
     jobs = []
     events: list = []                                        # (जर्नल, नई Pending, पुरानी उठाईं, चाहिए, स्थिति)
     for j in ([a.journal] if a.journal else config.JOURNALS):
@@ -511,6 +513,7 @@ def run_slot(book, a) -> bool:
             log(f"[गलती] {j} की तैयारी: {traceback.format_exc()[-600:]}")      # पूरी जगह लॉग में दिखे
             report.fail(j, 0, str(e))
     if not jobs:
+        _manual_step(book, a, slot, slot_idx, month, used, report)
         alerted = _notify_emails(report, book, slot, events)
         alerted = _progress_alert(report) or alerted
         report.emit()
@@ -524,39 +527,60 @@ def run_slot(book, a) -> bool:
                 for j, g, h, sl, accs, rsv, first in jobs]
         for f in futs:
             f.result()
-    if a.mode == "send" and config.MANUAL_DRAFTS > 0 and not config.DRY_RUN:
-        _manual_drafts(book, slot, slot_idx, month, jobs, plan, used, report)
+    _manual_step(book, a, slot, slot_idx, month, used, report)
     alerted = _notify_emails(report, book, slot, events)
     alerted = _progress_alert(report) or alerted
     report.emit()
     return alerted
 
 
-def _manual_drafts(book, slot, slot_idx, month, jobs, plan, used, report) -> None:
-    """स्लॉट के सारे ड्राफ़्ट पूरे होने के बाद: हर जर्नल के MANUAL_DRAFTS EXTRA ड्राफ़्ट सिर्फ़ बनाओ (भेजो नहीं) — आप हाथ से भेजेंगे।
-    उसी तय ID के Drafts में, वही जाँची हुई ईमेल/matter/subject। Batch_ID = MANUAL_… (स्लॉट की गिनती में नहीं जुड़ते); उसी स्लॉट में दोबारा नहीं बनते।"""
-    from core import accounts, delivery, draft_imap, matter, safety, sheets, subjects
+def _manual_drafts(book, slot, slot_idx, month, journals, used, report, prev=False) -> None:
+    """हर स्लॉट के बाद, किसी भी हाल में: हर जर्नल के MANUAL_DRAFTS EXTRA ड्राफ़्ट सिर्फ़ बनाओ (भेजो नहीं) — आप हाथ से भेजेंगे।
+    मुख्य भेजना पूरा हुआ/अधूरा रहा/रुका — इससे कोई फ़र्क़ नहीं (सिर्फ़ IMAP से ड्राफ़्ट सेव, SMTP भेजना नहीं)।
+    तय ID न चले तो उसी जर्नल की दूसरी Active ID के Drafts में। नई ईमेल कम हों तो पुरानी भी उठती हैं।
+    Batch_ID = MANUAL_… (स्लॉट की गिनती में नहीं जुड़ते); उसी स्लॉट में दोबारा रन हो तो बचे हुए ही बनते हैं।"""
+    from core import accounts, delivery, guard, matter, safety, sheets, subjects
     hhmm = slot.replace(":", "")
-    for j, groups, html, subj_list, accs, *_ in jobs:
+    kind, slot_lbl = ("MANUALY", f"कल {slot}") if prev else ("MANUAL", slot)   # prev = कल का छूटा (आज बनने वाले ड्राफ़्ट अलग नाम MANUALY_ से, ताकि आज के स्लॉट की गिनती न बिगड़े)
+    yday = (config.now_ist_dt() - timedelta(days=1)).strftime("%Y-%m-%d")
+    for j in journals:
         try:
-            done_n, _mx = sheets.done_drafts(book, j, slot)
-            if done_n < plan["drafts"][j]:
-                report.note(f"✋ {j}: स्लॉट के ड्राफ़्ट पूरे नहीं हुए ({done_n}/{plan['drafts'][j]}) — हाथ वाले {config.MANUAL_DRAFTS} ड्राफ़्ट नहीं बने")
-                continue
-            have, mx = sheets.done_drafts(book, j, slot, kind="MANUAL")
+            if prev:
+                h1, _x = sheets.done_drafts(book, j, slot, today=yday, kind="MANUAL")
+                h2, mx = sheets.done_drafts(book, j, slot, kind="MANUALY")
+                have = h1 + h2
+            else:
+                have, mx = sheets.done_drafts(book, j, slot, kind="MANUAL")
             n = config.MANUAL_DRAFTS - have
             if n <= 0:
-                log(f"  ✋ {j}: हाथ वाले {have} ड्राफ़्ट आज इस स्लॉट के बन चुके")
+                log(f"  ✋ {j} [{slot_lbl}]: हाथ वाले {have} ड्राफ़्ट आज इस स्लॉट के बन चुके")
                 continue
+            accs = accounts.load(book, j)
             want_id = config.slot_account(slot_idx, j)
             acc = next((x for x in accs if want_id and x.email.lower() == want_id.lower() and not x.disabled), None)
             if acc is None:
-                report.note(f"✋ {j}: तय ID ({want_id}) नहीं मिली — हाथ वाले ड्राफ़्ट नहीं बने")
+                acc = next((x for x in accs if not x.disabled), None)
+                if acc is None:
+                    report.note(f"✋ {j} [{slot_lbl}]: कोई Active ID नहीं मिली — हाथ वाले ड्राफ़्ट नहीं बन सके")
+                    continue
+                report.note(f"✋ {j} [{slot_lbl}]: तय ID ({want_id}) नहीं चली — हाथ वाले ड्राफ़्ट {acc.email} के Drafts में बने (सिर्फ़ ड्राफ़्ट, भेजा नहीं)")
+            html = matter.load(book, j, month)[0]
+            if (bad := safety.matter_problems(html, j, month)):
+                report.note(f"✋ {j} [{slot_lbl}]: matter अस्वीकृत — हाथ वाले ड्राफ़्ट नहीं बने: {'; '.join(bad)[:150]}")
                 continue
-            pend = _pick_verified(book, sheets, j, n * config.EMAILS_PER_DRAFT, used, report)
+            subj_list = subjects.load(book, j, month)
+            want = n * config.EMAILS_PER_DRAFT
+            pend = _pick_verified(book, sheets, j, want, used, report)
+            if len(pend) < want and config.RECYCLE:          # नई ईमेल कम हों तो भी ड्राफ़्ट न छूटें: पुरानी उठाओ
+                try:
+                    again = sheets.recycle_emails(book, j, want - len(pend), used)
+                    bad = guard.preflight([r["Email"] for r in again]) if (again and config.PREFLIGHT) else {}
+                    pend = pend + [r for r in again if r["Email"] not in bad]
+                except Exception as e:
+                    report.note(f"✋ {j} [{slot_lbl}]: पुरानी ईमेल उठाने में गलती ({str(e)[:60]})")
             grps = safety.chunk(pend)
             if not grps:
-                report.note(f"✋ {j}: हाथ वाले ड्राफ़्ट के लिए पूरी 50 नई ईमेल नहीं मिलीं — नहीं बने")
+                report.note(f"✋ {j} [{slot_lbl}]: हाथ वाले ड्राफ़्ट के लिए पूरी 50 ईमेल नहीं मिलीं — शीट में नई ईमेल जोड़ें")
                 continue
             base = (config.now_ist_dt().toordinal() * 20 + slot_idx * 5 + 100) % len(subj_list)
             made = 0
@@ -564,7 +588,7 @@ def _manual_drafts(book, slot, slot_idx, month, jobs, plan, used, report) -> Non
                 no = mx + 1 + i
                 emails = [r["Email"].strip() for r in grp]
                 rows = [r["_row"] for r in grp]
-                batch = f"MANUAL_{j}_{hhmm}_{no:02d}"
+                batch = f"{kind}_{j}_{hhmm}_{no:02d}"
                 sheets.update_status(book, j, rows, config.ST_SENDING, batch, config.now_ist())
                 frm = config.from_for_draft(j, acc.email, i)
                 try:
@@ -576,12 +600,28 @@ def _manual_drafts(book, slot, slot_idx, month, jobs, plan, used, report) -> Non
                 if res.outcome == "done":
                     made += 1
                 else:
-                    report.note(f"✋ {j}: हाथ वाला ड्राफ़्ट {no} नहीं बना ({res.outcome}: {res.note[:80]})")
+                    report.note(f"✋ {j} [{slot_lbl}]: हाथ वाला ड्राफ़्ट {no} नहीं बना ({res.outcome}: {res.note[:80]})")
                     break
             if made:
-                report.note(f"✋ {j}: {acc.email} के Drafts में {made} हाथ से भेजने वाले ड्राफ़्ट तैयार (50-50 ईमेल, भेजे नहीं गए)")
+                report.note(f"✋ {j} [{slot_lbl}]: {acc.email} के Drafts में {made} हाथ से भेजने वाले ड्राफ़्ट तैयार (50-50 ईमेल, भेजे नहीं गए)")
         except Exception as e:
-            report.note(f"✋ {j}: हाथ वाले ड्राफ़्ट में गलती ({str(e)[:80]}) — मुख्य काम पर असर नहीं")
+            report.note(f"✋ {j} [{slot_lbl}]: हाथ वाले ड्राफ़्ट में गलती ({str(e)[:80]}) — मुख्य काम पर असर नहीं")
+
+
+def _manual_step(book, a, slot, slot_idx, month, used, report) -> None:
+    """इस स्लॉट के हाथ वाले ड्राफ़्ट + आज के पिछले स्लॉट के जो छूट गए हों वे भी (जो बन चुके उन्हें दोहराता नहीं)।"""
+    if a.mode == "send" and config.MANUAL_DRAFTS > 0 and not config.DRY_RUN:
+        js = [a.journal] if a.journal else config.JOURNALS
+        if slot_idx == 0:                                    # दिन का पहला रन: कल के आख़िरी स्लॉट के छूटे हाथ वाले ड्राफ़्ट (उसके बाद कल कोई रन नहीं था)
+            try:
+                _manual_drafts(book, config.SLOTS[-1], len(config.SLOTS) - 1, month, js, used, report, prev=True)
+            except Exception as e:
+                log(f"  ✋ कल के हाथ वाले ड्राफ़्ट में गलती: {str(e)[:100]}")
+        for k in range(slot_idx + 1):
+            try:
+                _manual_drafts(book, config.SLOTS[k], k, month, js, used, report)
+            except Exception as e:
+                log(f"  ✋ हाथ वाले ड्राफ़्ट में गलती: {str(e)[:100]}")
 
 
 def _version_check():
