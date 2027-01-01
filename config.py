@@ -132,6 +132,7 @@ LIVE_BOUNCE_CHECK = os.getenv("LIVE_BOUNCE_CHECK", "1") == "1"      # …और 
 LIVE_BOUNCE_DAYS = int(os.getenv("LIVE_BOUNCE_DAYS", "2"))          # Inbox के कितने दिन के bounce देखें
 BOUNCE_STOP_RATE = float(os.getenv("BOUNCE_STOP_RATE", "0.2"))          # इसी रन में भेजी ईमेल में इतने से ज़्यादा bounce (50+ के बाद) तो जर्नल रोको (0 = बंद)
 MANUAL_DRAFTS = int(os.getenv("MANUAL_DRAFTS", "5"))                # हर स्लॉट पूरा होने के बाद हर जर्नल के इतने EXTRA ड्राफ़्ट (सिर्फ़ बनते हैं, भेजे नहीं जाते — आप हाथ से भेजें); 0 = बंद
+MATTER_DATE_CHECK = os.getenv("MATTER_DATE_CHECK", "1") == "1"        # matter की बॉडी में इस अंक से पुराना 'महीना साल' (जैसे january 2026) मिले तो भेजना रोको (0 = बंद)
 RESERVE_N = int(os.getenv("RESERVE_N", "20"))                       # गलत ईमेल हटने पर बदलने के लिए अतिरिक्त साफ़ ईमेल (Pending ही रहती हैं)
 REFUSED_STOP = int(os.getenv("REFUSED_STOP", "10"))                 # एक ड्राफ़्ट में इतनी ईमेल ठुकराई गईं तो उस जर्नल का स्लॉट रोको
 RECYCLE = os.getenv("RECYCLE", "1") == "1"                         # 0 = बंद (पुराना व्यवहार: कम पड़ें तो वहीं रुको)
@@ -233,4 +234,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2027-01-01-AB"
+VERSION = "2027-01-01-AG"
