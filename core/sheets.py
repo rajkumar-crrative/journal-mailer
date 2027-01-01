@@ -118,6 +118,22 @@ def pending_emails(book, journal: str, limit: int, exclude: set | None = None) -
     return out
 
 
+_DMY = re.compile(r"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})")
+
+
+def _same_day(sent_time: str, day: str) -> bool:
+    """Sent_Time उस दिन (day='YYYY-MM-DD') का है? शीट कभी तारीख़ को 'DD/MM/YYYY' या 'MM/DD/YYYY' जैसा बदलकर दिखाती है (कॉलम का फ़ॉर्मेट/लोकेल) — वह भी पहचानो।"""
+    t = str(sent_time or "").strip()
+    if t.startswith(day):
+        return True
+    m = _DMY.match(t)
+    if not m:
+        return False
+    a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    Y, M, D = (int(x) for x in day.split("-"))
+    return y == Y and ((a == D and b == M) or (a == M and b == D))
+
+
 def _sent_age_days(sent_time: str):
     """Sent_Time ('YYYY-MM-DD HH:MM:SS') से कितने दिन पहले। खाली/न पढ़ सके तो None (= बहुत पुरानी)।"""
     from datetime import datetime
@@ -128,6 +144,13 @@ def _sent_age_days(sent_time: str):
         except ValueError:
             continue
         return (config.now_ist_dt().replace(tzinfo=None) - then).total_seconds() / 86400
+    m = _DMY.match(s)                                        # DD/MM/YYYY (भारत का क्रम; पहला अंक 12 से बड़ा न हो तो भी यही माना)
+    if m:
+        try:
+            then = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            return (config.now_ist_dt().replace(tzinfo=None) - then).total_seconds() / 86400
+        except ValueError:
+            pass
     return None
 
 
@@ -180,7 +203,7 @@ def done_drafts(book, journal: str, slot: str, today: str = "", kind: str = "BAT
     for r in records(book, config.EMAIL_TAB_FOR[journal]):
         b = str(r.get("Batch_ID", "")).strip()
         if b.startswith(prefix) and str(r.get("Status", "")).strip().lower() in ok_status \
-                and str(r.get("Sent_Time", "")).strip().startswith(today):
+                and _same_day(r.get("Sent_Time", ""), today):
             ids.add(b)
     nums = [int(b[len(prefix):]) for b in ids if b[len(prefix):].isdigit()]
     return len(ids), (max(nums) if nums else 0)
