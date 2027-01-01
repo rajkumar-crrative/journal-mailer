@@ -160,6 +160,32 @@ def recycle_emails(book, journal: str, limit: int, exclude: set | None = None) -
     return out
 
 
+def mark_invalid(book, journal: str, rows: list[int]) -> None:
+    """Email_Check = Invalid (ये ईमेल आगे कभी नहीं उठेंगी)।"""
+    if not rows or config.DRY_RUN:
+        return
+    tab = config.EMAIL_TAB_FOR[journal]
+    ci = header_index(book, tab, config.COL_EMAIL_CHECK)
+    L = col_letter(ci + 1)
+    book.worksheet(tab).batch_update([{"range": f"{L}{r}", "values": [["Invalid"]]} for r in rows], value_input_option="USER_ENTERED")
+
+
+def done_drafts(book, journal: str, slot: str, today: str = "", kind: str = "BATCH") -> tuple[int, int]:
+    """आज इसी स्लॉट+जर्नल के कितने ड्राफ़्ट हो चुके: (गिनती, सबसे बड़ा ड्राफ़्ट-नंबर)।
+    गिनती में Sent / Draft_Created / Check (नतीजा अनिश्चित — दोहराव से बचने को हो चुका माना) वाले अलग-अलग Batch_ID।"""
+    today = today or config.now_ist()[:10]
+    prefix = f"{kind}_{journal}_{slot.replace(':', '')}_"
+    ok_status = {config.ST_SENT.lower(), config.ST_DRAFT.lower(), config.ST_CHECK.lower()}
+    ids = set()
+    for r in records(book, config.EMAIL_TAB_FOR[journal]):
+        b = str(r.get("Batch_ID", "")).strip()
+        if b.startswith(prefix) and str(r.get("Status", "")).strip().lower() in ok_status \
+                and str(r.get("Sent_Time", "")).strip().startswith(today):
+            ids.add(b)
+    nums = [int(b[len(prefix):]) for b in ids if b[len(prefix):].isdigit()]
+    return len(ids), (max(nums) if nums else 0)
+
+
 ALERT_TAB = "Email_Alert"
 
 
