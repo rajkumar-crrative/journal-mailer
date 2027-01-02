@@ -546,23 +546,17 @@ def run_slot(book, a) -> bool:
     return alerted
 
 
-def _manual_drafts(book, slot, slot_idx, month, journals, used, report, prev=False) -> None:
+def _manual_drafts(book, slot, slot_idx, month, journals, used, report) -> None:
     """हर स्लॉट के बाद, किसी भी हाल में: हर जर्नल के MANUAL_DRAFTS EXTRA ड्राफ़्ट सिर्फ़ बनाओ (भेजो नहीं) — आप हाथ से भेजेंगे।
     मुख्य भेजना पूरा हुआ/अधूरा रहा/रुका — इससे कोई फ़र्क़ नहीं (सिर्फ़ IMAP से ड्राफ़्ट सेव, SMTP भेजना नहीं)।
     तय ID न चले तो उसी जर्नल की दूसरी Active ID के Drafts में। नई ईमेल कम हों तो पुरानी भी उठती हैं।
     Batch_ID = MANUAL_… (स्लॉट की गिनती में नहीं जुड़ते); उसी स्लॉट में दोबारा रन हो तो बचे हुए ही बनते हैं।"""
     from core import accounts, delivery, guard, matter, safety, sheets, subjects
     hhmm = slot.replace(":", "")
-    kind, slot_lbl = ("MANUALY", f"कल {slot}") if prev else ("MANUAL", slot)   # prev = कल का छूटा (आज बनने वाले ड्राफ़्ट अलग नाम MANUALY_ से, ताकि आज के स्लॉट की गिनती न बिगड़े)
-    yday = (config.now_ist_dt() - timedelta(days=1)).strftime("%Y-%m-%d")
+    kind, slot_lbl = "MANUAL", slot
     for j in journals:
         try:
-            if prev:
-                h1, _x = sheets.done_drafts(book, j, slot, today=yday, kind="MANUAL")
-                h2, mx = sheets.done_drafts(book, j, slot, kind="MANUALY")
-                have = h1 + h2
-            else:
-                have, mx = sheets.done_drafts(book, j, slot, kind="MANUAL")
+            have, mx = sheets.done_drafts(book, j, slot, kind="MANUAL")
             n = config.MANUAL_DRAFTS - have
             if n <= 0:
                 log(f"  ✋ {j} [{slot_lbl}]: हाथ वाले {have} ड्राफ़्ट आज इस स्लॉट के बन चुके")
@@ -622,21 +616,46 @@ def _manual_drafts(book, slot, slot_idx, month, journals, used, report, prev=Fal
 
 def _manual_step(book, a, slot, slot_idx, month, used, report) -> None:
     """इस स्लॉट के हाथ वाले ड्राफ़्ट + आज के पिछले स्लॉट के जो छूट गए हों वे भी (जो बन चुके उन्हें दोहराता नहीं)।"""
+    _MANUAL_RAN["v"] = True
     if a.mode == "send" and config.MANUAL_DRAFTS > 0 and not config.DRY_RUN:
         js = [a.journal] if a.journal else config.JOURNALS
-        if slot_idx == 0:                                    # दिन का पहला रन: कल के आख़िरी स्लॉट के छूटे हाथ वाले ड्राफ़्ट (उसके बाद कल कोई रन नहीं था)
-            try:
-                _manual_drafts(book, config.SLOTS[-1], len(config.SLOTS) - 1, month, js, used, report, prev=True)
-            except Exception as e:
-                log(f"  ✋ कल के हाथ वाले ड्राफ़्ट में गलती: {str(e)[:100]}")
         for k in range(slot_idx + 1):
             try:
                 _manual_drafts(book, config.SLOTS[k], k, month, js, used, report)
             except Exception as e:
                 log(f"  ✋ हाथ वाले ड्राफ़्ट में गलती: {str(e)[:100]}")
+        from core import sheets                              # अंतिम जाँच: इस स्लॉट के हर जर्नल के हाथ वाले ड्राफ़्ट गिनकर रिपोर्ट में साफ़ लिखो
+        for j in js:
+            try:
+                have, _mx = sheets.done_drafts(book, j, slot, kind="MANUAL")
+            except Exception:
+                continue
+            if have >= config.MANUAL_DRAFTS:
+                report.note(f"✋✅ {j} [{slot}]: हाथ वाले {have}/{config.MANUAL_DRAFTS} ड्राफ़्ट तैयार")
+            else:
+                report.alert(f"{j} [{slot}]: हाथ वाले ड्राफ़्ट सिर्फ़ {have}/{config.MANUAL_DRAFTS} बने — कारण '✋' वाली लाइनों में")
 
 
-EXPECT_CONFIG = "2027-01-02-AJ"     # इस main.py के साथ चलने वाली config.py का वर्ज़न (दोनों फ़ाइलें हमेशा एक साथ बदलती हैं)
+_MANUAL_RAN = {"v": False}
+
+
+def _manual_fallback(book, a) -> None:
+    """मुख्य भेजना बीच में टूट गया (गलती/रुकावट) तो भी हाथ वाले ड्राफ़्ट बनाओ — वही स्लॉट-विंडो नियम, वही जाँच (जो बन चुके दोहराएँगे नहीं)।"""
+    from core import report as rep
+    slot = (a.slot or "").strip()
+    now_hm = config.now_ist_dt().strftime("%H:%M")
+    slot = config.norm_slot(slot) if slot else now_hm
+    if slot not in config.SLOTS:
+        slot = config.slot_for_time(slot)[0]
+    idx = config.SLOTS.index(slot)
+    month = config.month_label()
+    report = rep.Report(a.mode, slot, month)
+    report.note("⚠️ मुख्य भेजना बीच में टूट गया था — हाथ वाले ड्राफ़्ट अलग से बनाए गए")
+    _manual_step(book, a, slot, idx, month, set(), report)
+    report.emit()
+
+
+EXPECT_CONFIG = "2027-01-02-AL"     # इस main.py के साथ चलने वाली config.py का वर्ज़न (दोनों फ़ाइलें हमेशा एक साथ बदलती हैं)
 
 
 def _settings_audit() -> list[str]:
@@ -703,7 +722,20 @@ def main():
         from core import bounce
         bounce.run(book, log)
     else:
-        if run_slot(book, a) and config.RECYCLE_NOTIFY_FAIL and not config.DRY_RUN:
+        crashed, alerted = None, False
+        try:
+            alerted = run_slot(book, a)
+        except Exception as e:                               # मुख्य भेजने में कुछ भी टूटे — हाथ वाले ड्राफ़्ट फिर भी बनें, फिर गलती दिखाओ
+            crashed = e
+            log(f"[गलती] स्लॉट रन बीच में टूटा: {str(e)[:200]}")
+        if not _MANUAL_RAN["v"]:
+            try:
+                _manual_fallback(book, a)
+            except Exception as e:
+                log(f"  ✋ हाथ वाले ड्राफ़्ट (बैकअप) में गलती: {str(e)[:100]}")
+        if crashed is not None:
+            raise crashed
+        if alerted and config.RECYCLE_NOTIFY_FAIL and not config.DRY_RUN:
             log("[सूचना] शीट में ईमेल कम/ख़त्म थीं — मेल भेजना पूरा हुआ; रन जानबूझकर Failed दिखाया जा रहा है ताकि GitHub आपको ईमेल/नोटिफ़िकेशन भेजे (बंद करने के लिए Variable RECYCLE_NOTIFY_FAIL=0)।")
             raise SystemExit(1)
 
