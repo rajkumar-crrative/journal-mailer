@@ -636,6 +636,26 @@ def _manual_step(book, a, slot, slot_idx, month, used, report) -> None:
                 log(f"  ✋ हाथ वाले ड्राफ़्ट में गलती: {str(e)[:100]}")
 
 
+EXPECT_CONFIG = "2027-01-02-AJ"     # इस main.py के साथ चलने वाली config.py का वर्ज़न (दोनों फ़ाइलें हमेशा एक साथ बदलती हैं)
+
+
+def _settings_audit() -> list[str]:
+    """GitHub Variables में जो सेटिंग डिफ़ॉल्ट से बदली हुई मिलीं (सिर्फ़ config.py में पहचानी गई, गुप्त नाम छोड़कर) — ताकि कोई भूली हुई Variable चुपचाप सिस्टम न बदले।"""
+    import re as _re
+    try:
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.py"), encoding="utf-8").read()
+    except OSError:
+        return []
+    out = []
+    for name in sorted(set(_re.findall(r'os\.getenv\("([A-Z0-9_]+)"', src))):
+        if any(k in name for k in ("PASS", "SECRET", "TOKEN", "KEY", "CRED", "SHEET")):
+            continue
+        v = os.environ.get(name, "")
+        if v.strip():
+            out.append(f"{name}={v.strip()[:40]}")
+    return out
+
+
 def _version_check():
     """हर रन की शुरुआत में वर्ज़न + ज़रूरी फ़ाइलों की मौजूदगी — पुरानी/गायब फ़ाइल तुरंत दिखे।"""
     import hashlib
@@ -655,6 +675,13 @@ def _version_check():
         log(f"⚠️ GitHub Variable SLOT_TIMES='{config.SLOT_TIMES_IGNORED}' भरा मिला — अनदेखा किया। स्लॉट तय 06/08/10/12 ही रहेंगे। Variable हटा दें।")
     if missing:
         log(f"[गलती] ये फ़ाइलें repo में नहीं मिलीं: {', '.join(missing)}")
+    have = getattr(config, "VERSION", "")
+    if have != EXPECT_CONFIG:                                # आधी-अधूरी अपलोड: main.py नई और config.py पुरानी (या उल्टा) → कुछ भेजने से पहले रोको
+        log(f"[रोका] main.py (चाहिए config {EXPECT_CONFIG}) और config.py ({have or 'पुरानी'}) अलग वर्ज़न की हैं — कुछ नहीं भेजा। दोनों फ़ाइलें एक ही zip से डालकर दोबारा चलाएँ।")
+        raise SystemExit(1)
+    changed = _settings_audit()
+    if changed:
+        log("⚠️ GitHub Variables से डिफ़ॉल्ट बदली सेटिंग्स: " + ", ".join(changed) + "  (ये आपने जानबूझकर रखी हों तभी; वरना हटा दें)")
     if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and os.environ.get("AUTO_RUN") != "1":
         log("[रोका] यह GitHub schedule से अपने-आप शुरू हुआ रन है और AUTO_RUN=1 नहीं — कुछ नहीं भेजा।")
         raise SystemExit(0)
