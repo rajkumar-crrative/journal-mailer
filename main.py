@@ -650,6 +650,9 @@ def _version_check():
         else:
             missing.append(f)
     log(f"वर्ज़न {getattr(config, 'VERSION', 'पुराना config')} | " + " ".join(parts))
+    log(f"स्लॉट समय (तय): {', '.join(config.SLOTS)}")
+    if getattr(config, "SLOT_TIMES_IGNORED", ""):
+        log(f"⚠️ GitHub Variable SLOT_TIMES='{config.SLOT_TIMES_IGNORED}' भरा मिला — अनदेखा किया। स्लॉट तय 06/08/10/12 ही रहेंगे। Variable हटा दें।")
     if missing:
         log(f"[गलती] ये फ़ाइलें repo में नहीं मिलीं: {', '.join(missing)}")
     if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and os.environ.get("AUTO_RUN") != "1":
