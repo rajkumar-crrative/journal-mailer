@@ -33,8 +33,16 @@ ST_PENDING, ST_DRAFT, ST_SENT = "Pending", "Draft_Created", "Sent"
 ST_FAILED, ST_SKIPPED = "Failed", "Skipped"
 ST_SENDING, ST_CHECK = "Sending", "Check"   # Sending = भेजने से पहले दावा (दोबारा न जाए); Check = नतीजा अनिश्चित
 
+SLOT_TIMES_IGNORED = ""                                  # अगर GitHub Variable SLOT_TIMES भरा मिला पर अनदेखा किया, तो उसका मान (लॉग में चेतावनी के लिए)
+
+
 def _slots_from_env():
-    raw = os.getenv("SLOT_TIMES", "").strip()          # जैसे "14:00,16:00,18:00,20:00" (GitHub Variable SLOT_TIMES)
+    """स्लॉट तय हैं: 06:00, 08:00, 10:00, 12:00। GitHub Variable SLOT_TIMES को तब तक अनदेखा करते हैं जब तक SLOT_TIMES_FORCE=1 न हो
+    (गलती से भरा Variable स्लॉट बदलकर दूसरी ID से मेल भेज देता था — 2-जनवरी की गड़बड़ी)।"""
+    global SLOT_TIMES_IGNORED
+    raw = os.getenv("SLOT_TIMES", "").strip()          # जैसे "14:00,16:00,18:00,20:00" (दूसरे सिस्टम के लिए; SLOT_TIMES_FORCE=1 के साथ)
+    if raw and os.getenv("SLOT_TIMES_FORCE", "0") != "1":
+        SLOT_TIMES_IGNORED, raw = raw, ""
     out = []
     for p in raw.replace(";", ",").split(","):
         p = p.strip()
@@ -235,4 +243,4 @@ BOUNCE_CLEAN = os.getenv("BOUNCE_CLEAN", "1") == "1"   # हर स्लॉट 
 BOUNCE_DAYS = int(os.getenv("BOUNCE_DAYS", "3"))        # पिछले कितने दिन का Inbox देखना
 TEST_IGNORE_SENT = os.getenv("TEST_IGNORE_SENT", "1") == "1"   # हाथ के टेस्ट में Status=Sent वाली पंक्तियाँ भी फिर भेजो (0 = Sent छोड़ो)
 
-VERSION = "2027-01-01-AH"
+VERSION = "2027-01-02-AI"
